@@ -18,7 +18,7 @@ import { editableSourcePath } from './workspace-patch.mjs';
 import { agentToolProtocol, executeAgentTool, parseAgentAction } from './agent-tools.mjs';
 import { checkpointPrompt, createRunCheckpoint } from './run-context.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
-import { evaluationSummary, normalizeProjectBrain, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
+import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
 import { declaresDependencies, dependencyRequestHash, hasDependencyChanges } from './dependency-gate.mjs';
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
@@ -6832,8 +6832,9 @@ app.get('/api/projects/:id/evaluations', (req, res) => {
     ...group,
     summary: evaluationSummary(group.runs),
     runs: group.runs.map(run => ({ id: run.id, provider: run.provider, model: run.model, status: run.status, gateStatus: run.gateStatus, changedFiles: run.changedFiles || [], estimatedCostUsd: run.estimatedCostUsd || 0 }))
-  })).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0, 12);
-  res.json({ ok: true, evaluations });
+  })).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const board = reliabilityBoard(evaluations.flatMap(group => group.runs));
+  res.json({ ok: true, board, evaluations: evaluations.slice(0, 12) });
 });
 app.get('/api/projects/:id/summary-brief', (req, res) => {
   const project = readProjects().find(item => item.id === req.params.id);

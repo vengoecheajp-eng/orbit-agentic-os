@@ -129,3 +129,22 @@ export function evaluationSummary(runs) {
     estimatedCostUsd: items.reduce((sum, run) => sum + (Number(run.estimatedCostUsd) || 0), 0)
   };
 }
+
+export function reliabilityBoard(runs) {
+  const rows = new Map();
+  for (const run of Array.isArray(runs) ? runs : []) {
+    const provider = String(run?.provider || 'unknown');
+    const model = String(run?.model || '');
+    const key = `${provider}\0${model}`;
+    const row = rows.get(key) || { provider, model, passed: 0, failed: 0, working: 0, ungraded: 0 };
+    if (['queued', 'running', 'repairing'].includes(run.status)) row.working += 1;
+    else if (run.gateStatus === 'verified_ready') row.passed += 1;
+    else if (run.gateStatus === 'needs_attention' || run.status === 'failed') row.failed += 1;
+    else row.ungraded += 1;
+    rows.set(key, row);
+  }
+  return [...rows.values()].map(row => {
+    const judged = row.passed + row.failed;
+    return { ...row, judged, passRate: judged ? Math.round((row.passed / judged) * 100) : null };
+  }).sort((a, b) => (b.passRate ?? -1) - (a.passRate ?? -1) || b.judged - a.judged || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
+}
