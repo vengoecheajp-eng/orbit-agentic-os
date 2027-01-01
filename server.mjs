@@ -2705,8 +2705,18 @@ async function generateWorkspaceCode(run, project, continuation = '', existingEn
         if (action.action === 'apply_patch') {
           const result = executeAgentTool(action, { directory, allowWrite: run.executionMode !== 'plan' });
           run.changedFiles = changedFiles(directory);
-          reserveRunClaim(run, project, run.changedFiles);
+          // The patch already lives in an isolated worktree, so an overlap found
+          // now is recorded for the reviewer instead of discarding the work.
+          // Paths declared up front are still refused before the run starts.
+          try {
+            reserveRunClaim(run, project, run.changedFiles);
+            delete run.claimOverlap;
+          } catch (error) {
+            if (!error.conflict) throw error;
+            run.claimOverlap = error.conflict;
+          }
           run.result = String(action.legacyReason || 'Changes applied in the isolated workspace. Verification is next.');
+          if (run.claimOverlap) run.result += ` Warning: another run (${run.claimOverlap.runId}) also changes ${run.claimOverlap.paths.join(', ')}. Review both before merging.`;
           run.agentRuntime.lastAction = 'apply_patch';
           run.agentRuntime.changedFiles = result.changedFiles;
           run.contextCheckpoint = createRunCheckpoint(run, 'patch_applied');
