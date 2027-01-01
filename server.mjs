@@ -27,6 +27,7 @@ import { projectDirectoryName, starterWorkspaceFiles } from './starter-workspace
 import { telegramDependencyMessage } from './telegram-dependency.mjs';
 import { assessSkillSafety, parseSkillMarkdown } from './skill-safety.mjs';
 import { MAX_SKILL_BUNDLE_BYTES, MAX_SKILL_BUNDLE_FILES, MAX_SKILL_METADATA_FIELD_BYTES, MAX_SKILL_SYSTEM_PROMPT_BYTES, canonicalSkillFilePath, canonicalSkillIntegrity, skillImportError, strictSkillFileBytes, validSkillId } from './skill-box.mjs';
+import { fileExtension, githubContentPath, githubRawSkillLocation, githubRepositoryFromUrl, skillCandidateScore, validateGithubSkillUrl } from './skill-source.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
@@ -3021,30 +3022,6 @@ function scheduleNightlyAudit() {
   const timer = setTimeout(() => { runNightlyAudit(); setInterval(runNightlyAudit, 24 * 60 * 60 * 1000).unref(); }, next.getTime() - now.getTime());
   timer.unref();
 }
-function validateGithubSkillUrl(value) {
-  const url = new URL(String(value || '').trim());
-  if (!['github.com', 'raw.githubusercontent.com'].includes(url.hostname)) throw new Error('Only github.com or raw.githubusercontent.com URLs are allowed.');
-  if (!/\.(md|json)$/i.test(url.pathname)) throw new Error('The URL must point to a .md or .json file.');
-  if (url.hostname === 'github.com') {
-    if (!/\/blob\//.test(url.pathname)) throw new Error('Use a GitHub file URL (must include /blob/).');
-    url.hostname = 'raw.githubusercontent.com'; url.pathname = url.pathname.replace('/blob/', '/');
-  }
-  return url;
-}
-function githubRepositoryFromUrl(value) {
-  const url = new URL(String(value || '').trim());
-  if (url.hostname !== 'github.com') return null;
-  const [owner, repo] = url.pathname.split('/').filter(Boolean);
-  if (!owner || !repo || !/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(repo)) return null;
-  return { owner, repo: repo.replace(/\.git$/i, '') };
-}
-function skillCandidateScore(path) {
-  if (path === 'SKILL.md') return 0;
-  if (path === 'skills/penetration-testing-with-strix/SKILL.md') return 1;
-  if (/^skills\/[^/]+\/SKILL\.md$/i.test(path)) return 2;
-  if (/(^|\/)SKILL\.md$/i.test(path)) return 3;
-  return 4;
-}
 async function discoverGithubSkills(value) {
   const repository = githubRepositoryFromUrl(value);
   if (!repository) return null;
@@ -3074,19 +3051,6 @@ const SKILL_TEXT_EXTENSIONS = new Set([
 const SKILL_BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf', '.docx', '.pptx', '.xlsx']);
 const SKILL_BUNDLE_EXTENSIONS = new Set([...SKILL_TEXT_EXTENSIONS, ...SKILL_BINARY_EXTENSIONS]);
 const MAX_STORED_SKILL_BYTES = 2 * 1024 * 1024;
-function githubRawSkillLocation(url) {
-  if (url.hostname !== 'raw.githubusercontent.com') return null;
-  const [owner, repo, branch, ...pathParts] = url.pathname.split('/').filter(Boolean);
-  if (!owner || !repo || !branch || !pathParts.length) return null;
-  return { owner, repo, branch, path: pathParts.join('/') };
-}
-function fileExtension(path) {
-  const match = String(path || '').toLowerCase().match(/(\.[a-z0-9]+)$/);
-  return match?.[1] || '';
-}
-function githubContentPath(path) {
-  return String(path).split('/').map(encodeURIComponent).join('/');
-}
 async function githubBundleDirectory({ owner, repo, branch, directory }) {
   const files = [];
   const visit = async path => {
