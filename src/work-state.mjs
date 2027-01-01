@@ -71,6 +71,18 @@ export function whoDecides(run = {}) {
   };
   return null;
 }
+
+export function packageDoorSentence(plans = []) {
+  const runsCode = plans.some(plan => plan && plan.requiresScriptsConsent);
+  if (runsCode) return {
+    en: 'Some of these can run code on your computer while they install. Say yes only if you trust them.',
+    es: 'Algunos de estos pueden correr código en tu computadora mientras se instalan. Di que sí solo si confías en ellos.'
+  };
+  return {
+    en: 'These only download. They do not run extra programs. Nothing happens until you say yes.',
+    es: 'Estos solo se descargan. No corren programas extra. No pasa nada hasta que tú digas que sí.'
+  };
+}
 export function runTime(run) {
   return Math.max(0, ...['updatedAt', 'finishedAt', 'createdAt'].map(key => Date.parse(run[key]) || 0));
 }

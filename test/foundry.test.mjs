@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { blueprintMarkdown, blueprintTasks, normalizeBlueprint, parseModelJson, slugify, templateBlueprint } from '../foundry.mjs';
+import { blueprintMarkdown, blueprintTasks, localFolderNameError, normalizeBlueprint, parseModelJson, slugify, templateBlueprint } from '../foundry.mjs';
 import { startIsolatedOrbit, startJsonServer } from './isolated-server.mjs';
 
 const MODEL_BLUEPRINT = {
@@ -73,6 +73,14 @@ describe('blueprint rules', () => {
     expect(first.slice(0, 3)).toEqual(['Scaffold the app with one passing test', 'Next', false]);
     expect(first[3]).toContain('Acceptance criteria:\n- App starts');
     expect(slugify('Clínica Ñandú App!')).toBe('clinica-nandu-app');
+  });
+});
+
+describe('local folder name', () => {
+  it('accepts a plain name and refuses a tricky one', () => {
+    expect(localFolderNameError('toy-app')).toBe('');
+    expect(localFolderNameError('Bad name')).toMatch(/letters/);
+    expect(localFolderNameError('../escape')).toMatch(/letters/);
   });
 });
 
