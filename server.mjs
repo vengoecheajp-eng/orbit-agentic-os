@@ -24,6 +24,7 @@ import { declaresDependencies, dependencyRequestHash, hasDependencyChanges } fro
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
+import { buildTaskGraph, claimConflict, claimHolders, normalizeClaimPaths, taskReadiness } from './task-graph.mjs';
 
 const app = express();
 const ROOT = resolve('.');
@@ -5324,6 +5325,7 @@ async function generateWorkspaceCode(run, project, continuation = '', existingEn
         if (action.action === 'apply_patch') {
           const result = executeAgentTool(action, { directory, allowWrite: run.executionMode !== 'plan' });
           run.changedFiles = changedFiles(directory);
+          reserveRunClaim(run, project, run.changedFiles);
           run.result = String(action.legacyReason || 'Changes applied in the isolated workspace. Verification is next.');
           run.agentRuntime.lastAction = 'apply_patch';
           run.agentRuntime.changedFiles = result.changedFiles;
@@ -5356,6 +5358,7 @@ async function generateWorkspaceCode(run, project, continuation = '', existingEn
         messages.push({ role: 'assistant', content: JSON.stringify(action) });
         messages.push({ role: 'user', content: `ORBIT_TOOL_RESULT:\n${JSON.stringify(result)}\nChoose the next single JSON action.` });
       } catch (error) {
+        if (error.status === 409) throw error;
         lastError = error.message;
         messages.push({ role: 'assistant', content: answer.text.slice(0, 12000) });
         messages.push({ role: 'user', content: `The patch was not applied: ${lastError} Return one valid JSON action. Do not use prose, shell commands, or protected files.` });
@@ -6905,16 +6908,23 @@ app.get('/api/projects/:id/tasks/:index/explain', (req, res) => {
   if (!Number.isInteger(index) || index < 0 || index >= (project.tasks || []).length) return res.status(404).json({ error: 'Task not found.' });
   res.json({ ok: true, task: projectTaskDetail(project, project.tasks[index]) });
 });
+app.get('/api/projects/:id/task-graph', (req, res) => {
+  const project = readProjects().find(item => item.id === req.params.id);
+  if (!project) return res.status(404).json({ error: 'Project not found.' });
+  res.json(buildTaskGraph(project.tasks || []));
+});
 // Tasks from the browser: [title, due, done, description?, purpose?], sizes capped.
 function normalizeProjectTasks(value) {
   const tasks = (Array.isArray(value) ? value : []).slice(0, 50).flatMap(task => {
-    const item = Array.isArray(task) ? task : [task?.title, task?.due, task?.completed, task?.description, task?.purpose];
+    const item = Array.isArray(task) ? task : [task?.title, task?.due, task?.completed, task?.description, task?.purpose, task?.dependsOn];
     const title = String(item[0] ?? '').trim().slice(0, 300);
     if (!title) return [];
     const normalized = [title, String(item[1] ?? 'Next step').trim().slice(0, 100), item[2] === true];
     const description = String(item[3] ?? '').trim().slice(0, 4000);
     const purpose = String(item[4] ?? '').trim().slice(0, 2000);
-    if (description || purpose) normalized.push(description, purpose);
+    const dependsOn = [...new Set((Array.isArray(item[5]) ? item[5] : []).map(entry => String(entry || '').trim()).filter(Boolean))].slice(0, 12);
+    if (description || purpose || dependsOn.length) normalized.push(description, purpose);
+    if (dependsOn.length) normalized.push(dependsOn);
     return [normalized];
   });
   return tasks.length ? tasks : [['Write the project brief', 'Next step', false]];
@@ -8327,6 +8337,32 @@ app.post('/api/runs/:id/visual-qa', async (req, res) => {
   }
 });
 
+function runsHoldingClaims(projectId) {
+  return readdirSync(RUNS_DIR).filter(file => file.endsWith('.json')).flatMap(file => {
+    try {
+      const stored = JSON.parse(readFileSync(join(RUNS_DIR, file), 'utf8'));
+      return stored?.projectId === projectId ? [stored] : [];
+    } catch { return []; }
+  });
+}
+function reserveRunClaim(run, project, requestedPaths = run.claim?.paths) {
+  if (run.executionMode !== 'code' || run.parallel) return null;
+  const taskKey = Number.isInteger(run.taskIndex) ? `task:${run.taskIndex}` : '';
+  if (taskKey) {
+    const readiness = taskReadiness(project.tasks || [], run.taskIndex);
+    if (!readiness.ok) throw Object.assign(new Error(readiness.error), { status: 409, waitingOn: readiness.waitingOn });
+  }
+  const paths = normalizeClaimPaths(requestedPaths || []);
+  if (!taskKey && !paths.length) return null;
+  const conflict = claimConflict(claimHolders(runsHoldingClaims(run.projectId)), {
+    runId: run.id, paths, taskKey, peers: run.parallelPeers || []
+  });
+  if (conflict) {
+    throw Object.assign(new Error(conflict.paths.length ? 'Another run already claimed one of these files.' : 'That task is already claimed by another run.'), { status: 409, conflict });
+  }
+  run.claim = { paths, taskKey, claimedAt: run.claim?.claimedAt || new Date().toISOString() };
+  return run.claim;
+}
 function getActiveRunsForProject(projectId) {
   return readdirSync(RUNS_DIR)
     .filter(file => file.endsWith('.json'))
@@ -8770,6 +8806,8 @@ app.post('/api/runs', async (req, res) => {
   }
   run.executionMode = executionMode;
   run.modelAdvice = modelAdvice(run.prompt, provider, model, providers());
+  try { reserveRunClaim(run, project, req.body.paths); }
+  catch (error) { return res.status(error.status || 400).json({ error: error.message, waitingOn: error.waitingOn, conflict: error.conflict }); }
   saveRun(run); res.status(202).json(run);
   if (provider === 'local' && localMode === 'write' && !isGitRepo(project.repoPath)) { run.status = 'needs_model'; run.result = 'Connect the local repository before asking Ollama to make changes.'; saveRun(run); } else launchProviderRun(run, project);
 });
