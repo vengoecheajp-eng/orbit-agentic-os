@@ -19,6 +19,7 @@ import { agentToolProtocol, executeAgentTool, parseAgentAction } from './agent-t
 import { checkpointPrompt, createRunCheckpoint } from './run-context.mjs';
 import { safeSnapshot } from './door.mjs';
 import { interruptDecision, plainRoute } from './run-ledger.mjs';
+import { githubRequest, normalizeGithubRepo } from './github-client.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
@@ -5166,24 +5167,6 @@ function detectProviders() {
     const models = item.id === 'local' ? installedLocalModels.map(id => ({ id, label: id })) : cached?.models || (cliModels.length ? cliModels : item.models);
     return { ...item, models, modelSource: item.id === 'local' ? 'installed' : cached?.source || (cliModels.length ? 'cli-cache' : 'fallback'), modelCatalogError: cached?.error || null, modelsRefreshedAt: cached?.refreshedAt || null, detail: item.detail.replace('planning & review', 'coding, planning & review') };
   });
-}
-function normalizeGithubRepo(value) {
-  const input = String(value || '').trim().replace(/\.git$/, '');
-  const match = input.match(/^(?:https?:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+)$/i);
-  return match ? `${match[1]}/${match[2]}` : '';
-}
-async function githubRequest(path) {
-  if (!process.env.GITHUB_TOKEN && ghAvailable()) {
-    const response = spawnSync(GH, ['api', path], { encoding: 'utf8' });
-    if (response.status !== 0) throw new Error(response.stderr.trim() || 'GitHub CLI did not respond properly.');
-    return JSON.parse(response.stdout);
-  }
-  const headers = { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
-  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-  const response = await fetch(`https://api.github.com${path}`, { headers });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.message || 'GitHub did not respond properly.');
-  return body;
 }
 function chooseProvider(prompt, requested) {
   if (requested && requested !== 'auto') return { provider: requested, reason: 'Provider chosen manually.' };
