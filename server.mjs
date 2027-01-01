@@ -60,6 +60,9 @@ import { DEPENDENCY_RULE, DIRECT_AGENT_MAX_TURNS, createPromptCard, parseLocalJs
 import { createMergePhoto } from './merge-photo.mjs';
 import { validStoredHeadRef } from './head-ref.mjs';
 import { createLooseFiles } from './loose-files.mjs';
+import { createSecurityFile } from './security-file.mjs';
+import { createDeskClaims } from './desk-claims.mjs';
+import { DEPLOYMENT_TARGETS, deploymentTargetStatus, safeCloudflareProjectName, safeCustomDeploymentCommand, safeDeploymentDirectory } from './deploy-door.mjs';
 import { sanitizeGeneratedSvg } from './svg-safety.mjs';
 import { escapeTwiml, validTwilioSignature } from './phone-guard.mjs';
 import { WHATSAPP_WEBHOOK_PATHS, allowedOrigins, configuredPublicOrigin, localAuthority, localPorts, publicRequestKind } from './front-door.mjs';
@@ -2267,28 +2270,7 @@ function localSecurityPosture(projectId = null) {
   };
 }
 
-function securitySnapshotPath(projectId) {
-  const directory = join(EVIDENCE_DIR, 'security');
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  return join(directory, `${safeSecurityProjectId(projectId)}.json`);
-}
-function readSecuritySnapshot(project) {
-  try {
-    const snapshot = JSON.parse(readFileSync(securitySnapshotPath(project.id), 'utf8'));
-    return snapshot?.projectId === project.id && snapshot?.center ? snapshot : null;
-  } catch { return null; }
-}
-function writeSecuritySnapshot(project, center, dependencyAudit = null) {
-  const snapshot = {
-    version: 1, id: randomUUID(), projectId: project.id, generatedAt: new Date().toISOString(),
-    evidenceFingerprint: center.repository?.evidenceFingerprint || null,
-    exposureFingerprint: createHash('sha256').update(JSON.stringify(center.runtime || {})).digest('hex'),
-    dependencyAudit, center
-  };
-  writeFileSync(securitySnapshotPath(project.id), `${JSON.stringify(snapshot, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(securitySnapshotPath(project.id), 0o600);
-  return snapshot;
-}
+const { readSecuritySnapshot, securitySnapshotPath, writeSecuritySnapshot } = createSecurityFile({ evidenceDirectory: EVIDENCE_DIR });
 async function createSecuritySnapshot(project, { language = 'en', dependencyAudit = null, previousSnapshot = null } = {}) {
   // Unavailable/skipped audits cannot clear previously established findings.
   const completed = ['clean', 'findings'].includes(dependencyAudit?.status);
@@ -6266,77 +6248,7 @@ app.post('/api/runs/:id/visual-qa', async (req, res) => {
   }
 });
 
-function runsHoldingClaims(projectId) {
-  return readdirSync(RUNS_DIR).filter(file => file.endsWith('.json')).flatMap(file => {
-    try {
-      const stored = JSON.parse(readFileSync(join(RUNS_DIR, file), 'utf8'));
-      return stored?.projectId === projectId ? [stored] : [];
-    } catch { return []; }
-  });
-}
-function reserveRunClaim(run, project, requestedPaths = run.claim?.paths) {
-  if (run.executionMode !== 'code' || run.parallel) return null;
-  const taskKey = Number.isInteger(run.taskIndex) ? `task:${run.taskIndex}` : '';
-  if (taskKey) {
-    const readiness = taskReadiness(project.tasks || [], run.taskIndex);
-    if (!readiness.ok) throw Object.assign(new Error(readiness.error), { status: 409, waitingOn: readiness.waitingOn });
-  }
-  const paths = normalizeClaimPaths(requestedPaths || []);
-  if (!taskKey && !paths.length) return null;
-  const conflict = claimConflict(claimHolders(runsHoldingClaims(run.projectId)), {
-    runId: run.id, paths, taskKey, peers: run.parallelPeers || []
-  });
-  if (conflict) {
-    throw Object.assign(new Error(conflict.paths.length ? 'Another run already claimed one of these files.' : 'That task is already claimed by another run.'), { status: 409, conflict });
-  }
-  run.claim = { paths, taskKey, claimedAt: run.claim?.claimedAt || new Date().toISOString() };
-  return run.claim;
-}
-function getActiveRunsForProject(projectId) {
-  return readdirSync(RUNS_DIR)
-    .filter(file => file.endsWith('.json'))
-    .map(file => {
-      try { return JSON.parse(readFileSync(join(RUNS_DIR, file), 'utf8')); } catch { return null; }
-    })
-    .filter(Boolean)
-    .filter(item => item.projectId === projectId && ['running', 'queued'].includes(item.status));
-}
-
-function getRunActiveFiles(run) {
-  if (Array.isArray(run?.changedFiles) && run.changedFiles.length) {
-    return run.changedFiles.map(f => (typeof f === 'string' ? f : f.file || f.path)).filter(Boolean);
-  }
-  if (run?.worktreePath && existsSync(run.worktreePath)) {
-    try {
-      const status = spawnSync('git', ['-C', run.worktreePath, 'status', '--porcelain'], { encoding: 'utf8' });
-      if (status.status === 0 && status.stdout.trim()) {
-        return status.stdout.split('\n').filter(Boolean).map(l => l.slice(3).trim());
-      }
-    } catch {}
-  }
-  return [];
-}
-
-function detectActiveRunCollisions(projectId) {
-  const activeRuns = getActiveRunsForProject(projectId);
-  if (!activeRuns.length) return null;
-  return {
-    error: `An execution is already active for this project (${activeRuns[0].id}).`,
-    collisionDetected: true,
-    requiresConfirmation: true,
-    activeRuns: activeRuns.map(r => ({
-      id: r.id,
-      provider: r.provider,
-      model: r.model,
-      prompt: r.prompt ? (r.prompt.slice(0, 140) + (r.prompt.length > 140 ? '…' : '')) : '',
-      startedAt: r.startedAt || r.createdAt,
-      status: r.status,
-      branch: r.branch,
-      modifiedFiles: getRunActiveFiles(r)
-    }))
-  };
-}
-
+const { detectActiveRunCollisions, getActiveRunsForProject, getRunActiveFiles, reserveRunClaim, runsHoldingClaims } = createDeskClaims({ runsDirectory: RUNS_DIR });
 app.post('/api/runs/check-collision', (req, res) => {
   const { projectId } = req.body;
   if (!projectId) return res.status(400).json({ error: 'Missing projectId.' });
@@ -6745,67 +6657,6 @@ app.post('/api/runs', async (req, res) => {
   saveRun(run); res.status(202).json(run);
   if (provider === 'local' && localMode === 'write' && !isGitRepo(project.repoPath)) { run.status = 'needs_model'; run.result = 'Connect the local repository before asking Ollama to make changes.'; saveRun(run); } else launchProviderRun(run, project);
 });
-
-const DEPLOYMENT_TARGETS = {
-  vercel: {
-    label: 'Vercel',
-    description: 'Next.js, React, and frontend applications.',
-    envKey: 'VERCEL_TOKEN'
-  },
-  netlify: {
-    label: 'Netlify',
-    description: 'Static sites and JAMstack applications.',
-    envKey: 'NETLIFY_AUTH_TOKEN'
-  },
-  cloudflare: {
-    label: 'Cloudflare Pages',
-    description: 'Static sites deployed to Cloudflare’s global network.',
-    envKey: 'CLOUDFLARE_API_TOKEN'
-  },
-  railway: {
-    label: 'Railway',
-    description: 'Full-stack applications, services, and workers.',
-    envKey: 'RAILWAY_TOKEN'
-  },
-  custom: {
-    label: 'Custom command',
-    description: 'Run an approved local deploy command, such as npm run deploy.'
-  }
-};
-
-function safeDeploymentDirectory(project, value) {
-  const relativeDirectory = String(value || 'dist').trim();
-  if (!relativeDirectory || relativeDirectory.length > 160 || relativeDirectory.includes('\0')) throw new Error('Provide a valid build output folder.');
-  const outputDirectory = resolve(project.repoPath, relativeDirectory);
-  if (relative(project.repoPath, outputDirectory).startsWith('..') || relative(project.repoPath, outputDirectory) === '') throw new Error('The build output folder must be inside the connected repository.');
-  if (!existsSync(outputDirectory) || !statSync(outputDirectory).isDirectory()) throw new Error(`Build output folder not found: ${relativeDirectory}. Run the project build first.`);
-  return { relativeDirectory, outputDirectory };
-}
-
-function safeCloudflareProjectName(value, fallback) {
-  const candidate = String(value || fallback || '').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
-  if (!/^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/.test(candidate)) throw new Error('Cloudflare project names must contain 3–63 lowercase letters, numbers, or hyphens.');
-  return candidate;
-}
-
-function safeCustomDeploymentCommand(value) {
-  const command = String(value || '').trim();
-  if (!command || command.length > 240 || /[;&|`$<>\n\r]/.test(command)) throw new Error('Use one local command without shell operators. Example: npm run deploy');
-  const parts = command.split(/\s+/);
-  if (!['npm', 'pnpm', 'yarn', 'bun', 'npx', 'node'].includes(parts[0])) throw new Error('Custom deployment commands must start with npm, pnpm, yarn, bun, npx, or node.');
-  return { command, executable: parts[0], args: parts.slice(1) };
-}
-
-function deploymentTargetStatus(target) {
-  const definition = DEPLOYMENT_TARGETS[target];
-  return {
-    id: target,
-    label: definition.label,
-    description: definition.description,
-    ready: target === 'custom' || Boolean(process.env[definition.envKey]),
-    requirement: target === 'custom' ? 'A safe local deploy command.' : `${definition.envKey} in Orbit’s local .env file.`
-  };
-}
 
 app.get('/api/projects/:id/deploy/targets', (req, res) => {
   const project = readProjects().find(item => item.id === req.params.id);
