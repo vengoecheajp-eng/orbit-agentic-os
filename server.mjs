@@ -65,6 +65,9 @@ import { createDeskClaims } from './desk-claims.mjs';
 import { createStatusPhoto } from './status-photo.mjs';
 import { commandExists, commandResult, createToolCheck, isGitRepo } from './tool-check.mjs';
 import { createHelperPick } from './helper-pick.mjs';
+import { createPreviewSpot } from './preview-spot.mjs';
+import { createDependencyScan } from './dependency-scan.mjs';
+import { createMemoryNote } from './memory-note.mjs';
 import { DEPLOYMENT_TARGETS, deploymentTargetStatus, safeCloudflareProjectName, safeCustomDeploymentCommand, safeDeploymentDirectory } from './deploy-door.mjs';
 import { sanitizeGeneratedSvg } from './svg-safety.mjs';
 import { escapeTwiml, validTwilioSignature } from './phone-guard.mjs';
@@ -1162,31 +1165,12 @@ function startTelegramPolling() {
   telegramPolling.active = true;
   void pollTelegram();
 }
-function availablePreviewPort() {
-  return new Promise((resolvePort, reject) => {
-    const server = createServer();
-    server.unref();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      server.close(error => error ? reject(error) : resolvePort(address.port));
-    });
-  });
-}
-function latestPreviewSource(project) {
-  const runs = readdirSync(RUNS_DIR).filter(file => file.endsWith('.json')).flatMap(file => { try { return [JSON.parse(readFileSync(join(RUNS_DIR, file), 'utf8'))]; } catch { return []; } }).filter(item => item.projectId === project.id && item.status === 'awaiting_review' && !activeProcesses.has(item.id) && item.worktreePath && existsSync(item.worktreePath)).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-  for (const run of runs) {
-    const directory = findPreviewDirectory(run.worktreePath);
-    if (directory) return { path: directory, runId: run.id, label: directory === run.worktreePath ? 'agent worktree' : `app inside agent worktree (${basename(directory)})` };
-  }
-  const directory = findPreviewDirectory(project.repoPath);
-  return { path: directory, runId: null, label: directory ? (directory === project.repoPath ? 'main repository' : `app inside repository (${basename(directory)})`) : 'no runnable app detected' };
-}
-function removeOrbitLinks(worktreePath) {
-  const candidates = new Set([worktreePath, findPreviewDirectory(worktreePath), ...detectProjects(worktreePath).map(item => item.directory)].filter(Boolean));
-  detachPreviewDependencies([...candidates].flatMap(root => ORBIT_LINK_NAMES.map(name => join(root, name))));
-}
 // ---------------------------------------------------------------------------
+const { availablePreviewPort, committedOrbitLinks, latestPreviewSource, removeOrbitLinks } = createPreviewSpot({
+  runsDirectory: RUNS_DIR,
+  activeProcesses,
+  reviewGit
+});
 // Dependency approval gate. Agents may declare new packages in package.json but
 // never install them; Orbit pauses the run until the user approves the exact
 // list, then installs it in the isolated worktree.
@@ -1388,122 +1372,14 @@ function runInstallSteps(directory, steps, execution = null, integrity = null) {
   dependencyInstalls.set(directory, next);
   return next;
 }
-function gitIgnores(directory, name) {
-  return spawnSync('git', ['-C', directory, 'check-ignore', '-q', `${name}/`], { encoding: 'utf8' }).status === 0;
-}
-
-const DEPENDENCY_SNAPSHOT_MAX_FILES = 2048;
-const DEPENDENCY_SNAPSHOT_MAX_BYTES = 64 * 1024 * 1024;
-
-function dependencyScopeRecords(rootPath, scopes) {
-  const root = realpathSync(rootPath);
-  const records = new Map();
-  let totalBytes = 0;
-  let inspectedEntries = 0;
-  const startedAt = Date.now();
-  const skippedDirectories = new Set(['.git', 'node_modules', '.venv', 'vendor', 'target', 'deps', '_build', '.dart_tool', '.build']);
-  for (const scope of scopes || []) {
-    const directory = resolve(root, scope.directory || '.');
-    if (directory !== root && !directory.startsWith(`${root}${sep}`)) throw new Error('Unsafe dependency setup directory.');
-    const queue = [{ path: directory, depth: 0 }];
-    while (queue.length) {
-      const current = queue.shift();
-      if (current.depth > 12) throw new Error('Dependency configuration is nested too deeply for automatic setup.');
-      let names;
-      try { names = readdirSync(current.path); }
-      catch (error) { throw new Error(`Orbit could not inspect dependency configuration: ${error.message}`); }
-      for (const name of names) {
-        inspectedEntries += 1;
-        if (inspectedEntries > 50_000 || Date.now() - startedAt > 2_000) throw new Error('Dependency configuration scan exceeded the safe inspection limit.');
-        if (skippedDirectories.has(name)) continue;
-        const absolute = join(current.path, name);
-        const candidate = relative(root, absolute).replaceAll('\\', '/');
-        const info = classifyPath(candidate);
-        let stat;
-        try { stat = lstatSync(absolute); }
-        catch (error) { throw new Error(`Orbit could not inspect dependency path ${candidate}: ${error.message}`); }
-        if (stat.isSymbolicLink()) {
-          if (info) throw new Error(`Dependency configuration cannot be a symbolic link: ${candidate}`);
-          continue;
-        }
-        if (stat.isDirectory()) {
-          if (info) throw new Error(`Dependency configuration must be a regular file: ${candidate}`);
-          queue.push({ path: absolute, depth: current.depth + 1 });
-          continue;
-        }
-        if (!info || info.ecosystem !== scope.ecosystem) continue;
-        if (!stat.isFile()) throw new Error(`Dependency configuration must be a regular file: ${candidate}`);
-        if (records.size >= DEPENDENCY_SNAPSHOT_MAX_FILES) throw new Error('Too many dependency configuration files for automatic setup.');
-        const record = dependencyFileRecord(root, candidate, info);
-        totalBytes += record.bytes.length;
-        if (totalBytes > DEPENDENCY_SNAPSHOT_MAX_BYTES) throw new Error('Dependency configuration is too large for automatic setup.');
-        records.set(candidate, record);
-      }
-    }
-  }
-  return [...records.values()].sort((a, b) => a.snapshot.path.localeCompare(b.snapshot.path));
-}
-
-function dependencySourceReview(rootPath, scopes) {
-  const records = dependencyScopeRecords(rootPath, scopes);
-  const manual = new Set();
-  for (const record of records) {
-    const { ecosystem, kind, path } = record.snapshot;
-    const text = record.bytes.toString('utf8');
-    if (kind === 'config') {
-      const safeNpmConfig = ecosystem === 'npm' && basename(path) === '.npmrc' && npmConfigIsPublicOnly(text);
-      if (!safeNpmConfig) manual.add(ecosystem);
-      continue;
-    }
-    if (kind !== 'manifest') continue;
-    const info = classifyPath(path);
-    if (!info?.parse) continue;
-    let parsed;
-    try { parsed = info.parse(text); }
-    catch { continue; }
-    for (const entry of parsed.entries || []) {
-      if (entry.source === 'private') { manual.add(ecosystem); continue; }
-      if (['index', 'repository', 'source override'].includes(entry.section)) {
-        const candidate = entry.spec || entry.name;
-        if (!officialSourceUrl(ecosystem, candidate)) manual.add(ecosystem);
-      }
-    }
-  }
-  return { inputs: records.map(record => record.snapshot), customIndexes: [...manual].sort() };
-}
-
-function dependencyScriptPolicy(ecosystem, directory, mode = 'update') {
-  const definition = ECOSYSTEMS[ecosystem];
-  if (!definition?.install) return { scriptsCanBeDisabled: !definition?.scriptWarning, requiresScriptsConsent: Boolean(definition?.scriptWarning) };
-  const dependencies = ecosystem === 'python' ? pyprojectDependencies(directory) : [];
-  const enabled = definition.install(directory, mode, { ignoreScripts: false, dependencies });
-  const restricted = definition.install(directory, mode, { ignoreScripts: true, dependencies });
-  const scriptsCanBeDisabled = !definition.scriptWarning || installStepSignature(enabled) !== installStepSignature(restricted);
-  return { scriptsCanBeDisabled, requiresScriptsConsent: Boolean(definition.scriptWarning) && !scriptsCanBeDisabled };
-}
-
-function dependencyChangeReview(run, items) {
-  const scopes = [...new Map(items.map(item => [`${item.ecosystem}\0${item.directory}`, { ecosystem: item.ecosystem, directory: item.directory }])).values()];
-  for (const item of items) {
-    const directory = join(run.worktreePath, item.directory);
-    Object.assign(item, dependencyScriptPolicy(item.ecosystem, directory));
-  }
-  const sources = dependencySourceReview(run.worktreePath, scopes);
-  return {
-    items,
-    sourceInputs: sources.inputs,
-    customIndexes: sources.customIndexes,
-    hash: dependencyRequestHash(items, { sourceInputs: sources.inputs })
-  };
-}
-
-// Bind a setup approval to the exact manifests, lockfiles, and package-manager
-// configuration that the reviewer saw. The snapshot is recomputed immediately
-// before installation, so a late edit cannot reuse an earlier approval.
-function dependencySetupSnapshot(project, plans) {
-  return dependencyScopeRecords(project.repoPath, plans).map(record => record.snapshot);
-}
-
+const {
+  dependencyChangeReview,
+  dependencyScopeRecords,
+  dependencyScriptPolicy,
+  dependencySetupSnapshot,
+  dependencySourceReview,
+  gitIgnores
+} = createDependencyScan({ dependencyFileRecord });
 function dependencySetupRequest(project, plans) {
   const normalizedPlans = (plans || []).map(plan => ({
     ecosystem: plan.ecosystem,
@@ -1855,16 +1731,6 @@ async function pauseForDependencyApproval(run, project, items, hash, extra = {},
 }
 // Symlinks named node_modules/.env.local that a branch adds (e.g. an agent ran
 // `git add -A` while Orbit's links were present).
-function committedOrbitLinks(repoPath, baseBranch, branch) {
-  const diff = reviewGit(repoPath, ['diff', '--raw', '--no-abbrev', `${baseBranch}...${branch}`]);
-  if (diff.status !== 0) return [];
-  return diff.stdout.split('\n').flatMap(line => {
-    const [meta, path] = line.split('\t');
-    const newMode = meta?.split(' ')[1];
-    return newMode === '120000' && ORBIT_LINK_NAMES.includes(basename(path || '')) ? [path] : [];
-  });
-}
-
 async function authorizePreviewDependencies(source, project) {
   if (source.runId) {
     const run = getRun(source.runId);
@@ -2475,48 +2341,13 @@ function readProjectMemoryRecord(project) {
 }
 
 const { generateDefaultMemory, scanProjectStack } = createProjectBrain({ unsafeProjectMemory, skillFileIdentity, sameSkillFileIdentity });
-function readProjectMemory(project) {
-  return readProjectMemoryRecord(project).content;
-}
-
-function updateProjectMemory(project, newContent, { expectedIdentity = null } = {}) {
-  const content = String(newContent || '');
-  if (!content.trim()) throw unsafeProjectMemory('memory content cannot be empty.');
-  if (Buffer.byteLength(content, 'utf8') > MAX_PROJECT_MEMORY_BYTES) throw unsafeProjectMemory('memory content exceeds the 1 MB safety limit.');
-  const current = expectedIdentity ? { identity: expectedIdentity } : readProjectMemoryRecord(project);
-  atomicReplaceFile(getProjectMemoryPath(project), content, { expectedIdentity: current.identity });
-  return true;
-}
-
-function appendCompletedFeatureToMemory(project, run) {
-  try {
-    const record = readProjectMemoryRecord(project);
-    let content = record.content;
-    const dateStr = new Date().toISOString().slice(0, 10);
-    const cleanPrompt = String(run.prompt || '').slice(0, 120).replace(/\r?\n/g, ' ');
-    const entry = `- [${dateStr}] ${run.provider.toUpperCase()} (${run.id.slice(0, 8)}): ${cleanPrompt} (Approved & Merged)`;
-    if (content.includes(entry)) return;
-
-    const targetHeading = '## 5. Approved Decisions & Completed Features';
-    if (content.includes(targetHeading)) {
-      content = content.replace(targetHeading, `${targetHeading}\n${entry}`);
-    } else {
-      content += `\n\n${targetHeading}\n${entry}\n`;
-    }
-    updateProjectMemory(project, content, { expectedIdentity: record.identity });
-  } catch (err) {
-    console.error('[Memory] Error appending completed feature to memory:', err.message);
-  }
-}
-
-function getProjectMemoryContext(project) {
-  try {
-    const content = readProjectMemory(project);
-    if (!content) return '';
-    return `\n\n[Project Brain & Immutable Memory]:\n${content.slice(0, 3500)}\n[End of Project Memory]\n`;
-  } catch { return ''; }
-}
-
+const { appendCompletedFeatureToMemory, getProjectMemoryContext, readProjectMemory, updateProjectMemory } = createMemoryNote({
+  MAX_PROJECT_MEMORY_BYTES,
+  atomicReplaceFile,
+  getProjectMemoryPath,
+  readProjectMemoryRecord,
+  unsafeProjectMemory
+});
 const GATE_SLOW_TIMEOUT = Number(process.env.ORBIT_GATE_SLOW_TIMEOUT_MS || 900000);
 async function runCheckStep(step, directory, env, timeout, execution = null) {
   const command = stepLabel(step);
