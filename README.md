@@ -84,6 +84,19 @@ npm run build
 npm start
 ```
 
+## Use Orbit from other agents (MCP)
+
+With Orbit running, register the read-only MCP server in your agent. For Claude Code:
+
+```bash
+claude mcp add orbit -- node /absolute/path/to/orbit-agentic-os/scripts/orbit-mcp.mjs
+```
+
+Set `ORBIT_PORT` if Orbit does not use port 8787. Tools list projects and recent
+runs and report outcomes per model. They cannot start, approve or merge anything.
+What they return, including project names and task titles, goes to the agent's
+model provider.
+
 ## Connect a repository
 
 1. In Orbit, open **Agents**.
