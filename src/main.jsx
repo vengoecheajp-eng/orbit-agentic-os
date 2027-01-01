@@ -680,7 +680,7 @@ function RunLoadingModal({ error, onClose }) {
   return <div className="modal-backdrop"><section ref={ref} className="modal" aria-label={localeText('Loading agent', 'Cargando agente')}><button className="close" onClick={onClose} aria-label={localeText('Close run monitor', 'Cerrar monitor de ejecución')}><X size={18}/></button><p role="status">{error || localeText('Opening agent…', 'Abriendo agente…')}</p>{error && <small>{localeText('Orbit will retry automatically.', 'Orbit reintentará automáticamente.')}</small>}</section></div>;
 }
 
-const providerName = provider => ({ codex: 'Codex', claude: 'Claude', ollama: 'Ollama', local: 'Ollama', gemini: 'Gemini', deepseek: 'DeepSeek' }[String(provider || '').toLowerCase()] || provider || 'Agent');
+const providerName = provider => ({ codex: 'Codex', claude: 'Claude', ollama: 'Ollama', local: 'Ollama', gemini: 'Gemini', deepseek: 'DeepSeek', nvidia: 'NVIDIA', xai: 'Grok', groq: 'Groq', mistral: 'Mistral' }[String(provider || '').toLowerCase()] || provider || 'Agent');
 
 function EvidenceLightboxModal({ url, title, onClose }) {
   const dialogRef = useDialogFocus(onClose);
@@ -3100,7 +3100,7 @@ function ModelHubOnboarding({ providers, refresh, onOpenGenesis, language = 'en'
   const deepseek = providers.find(p => p.id === 'deepseek') || {};
   const gemini = providers.find(p => p.id === 'gemini') || {};
   const local = providers.find(p => p.id === 'local') || {};
-  const cloudProviders = providers.filter(p => ['groq', 'mistral', 'xai'].includes(p.id));
+  const cloudProviders = providers.filter(p => ['groq', 'mistral', 'xai', 'nvidia'].includes(p.id));
 
   const isOllamaRunning = ollamaStatus?.running || local.available || local.ready;
   const isOllamaInstalled = ollamaStatus?.installed || local.installed;
@@ -3368,14 +3368,15 @@ function ModelHubOnboarding({ providers, refresh, onOpenGenesis, language = 'en'
       <div className="cloud-provider-grid">
         {cloudProviders.map(provider => {
           const draft = cloudDrafts[provider.id] || { apiKey: '', model: provider.model || '' };
-          const links = { groq: 'https://console.groq.com/keys', mistral: 'https://console.mistral.ai/api-keys/', xai: 'https://console.x.ai/' };
+          const links = { groq: 'https://console.groq.com/keys', mistral: 'https://console.mistral.ai/api-keys/', xai: 'https://console.x.ai/', nvidia: 'https://build.nvidia.com' };
           const descriptions = {
             groq: t('Fast cloud inference for summaries, triage, and rapid second opinions.', 'Inferencia cloud rápida para resúmenes, clasificación y segundas opiniones.'),
             mistral: t('Planning and review with an independent cloud model family.', 'Planificación y revisión con una familia de modelos cloud independiente.'),
-            xai: t('Codes in an isolated worktree, and also plans and reviews, through the xAI API.', 'Programa en un worktree aislado, y también planifica y revisa, a través de la API de xAI.')
+            xai: t('Codes in an isolated worktree, and also plans and reviews, through the xAI API.', 'Programa en un worktree aislado, y también planifica y revisa, a través de la API de xAI.'),
+            nvidia: t('Open models on NVIDIA’s cloud. The key stays on this computer. The work still happens on a copy until you say yes.', 'Modelos abiertos en la nube de NVIDIA. La llave se queda en esta computadora. El trabajo sigue en una copia hasta que tú digas que sí.')
           };
           return <div className={`provider-setup-card cloud-provider-card ${provider.available ? 'active-ready' : 'needs-setup'}`} key={provider.id}>
-            <div className="provider-card-head"><div className="provider-title-group"><span className="provider-big-icon">{provider.id === 'groq' ? '⚡' : provider.id === 'mistral' ? '🌬️' : '𝕏'}</span><div><h3>{provider.label}</h3><p>{descriptions[provider.id]}</p></div></div><span className={`provider-status-badge ${provider.available ? 'online' : 'pending'}`}>{provider.available ? t('✓ Connected', '✓ Conectado') : t('Optional', 'Opcional')}</span></div>
+            <div className="provider-card-head"><div className="provider-title-group"><span className="provider-big-icon">{provider.id === 'groq' ? '⚡' : provider.id === 'mistral' ? '🌬️' : provider.id === 'xai' ? '𝕏' : 'NV'}</span><div><h3>{provider.label}</h3><p>{descriptions[provider.id]}</p></div></div><span className={`provider-status-badge ${provider.available ? 'online' : 'pending'}`}>{provider.available ? t('✓ Connected', '✓ Conectado') : t('Optional', 'Opcional')}</span></div>
             <div className="provider-details-body"><p className="provider-explanation">{t('Can code, plan, and review. Coding runs send relevant project context to this cloud provider and apply changes in an isolated workspace for review.', 'Puede programar, planificar y revisar. Las ejecuciones envían contexto relevante a este proveedor cloud y aplican cambios en un espacio aislado para revisión.')}</p>{provider.ready ? <div className="provider-actions-row"><span style={{ fontSize: 11, color: '#16a34a', fontWeight: 600 }}>✓ {provider.model || t('Configured model', 'Modelo configurado')} · {t('key stays private on this Mac.', 'la clave permanece privada en esta Mac.')}</span><button className="text-button danger-button" type="button" onClick={() => disconnectCloud(provider)}>{t('Disconnect', 'Desconectar')}</button></div> : <form onSubmit={event => connectCloud(event, provider)} className="cloud-connect-form"><label>API Key<input type="password" autoComplete="off" value={draft.apiKey || ''} onChange={event => setCloudDrafts(current => ({ ...current, [provider.id]: { ...draft, apiKey: event.target.value } }))} placeholder={t('Paste your API key', 'Pega tu clave API')} required/></label><label>{t('Model', 'Modelo')}<input value={draft.model || ''} onChange={event => setCloudDrafts(current => ({ ...current, [provider.id]: { ...draft, model: event.target.value } }))} placeholder={t('Default model', 'Modelo predeterminado')} required/></label><button className="new-button" type="submit">{t('Verify & connect', 'Verificar y conectar')} <Check size={14}/></button><a className="external-link-btn" href={links[provider.id]} target="_blank" rel="noreferrer"><ExternalLink size={13}/>{t('Get API key', 'Obtener clave API')}</a></form>}</div>
           </div>;
         })}
@@ -4880,7 +4881,7 @@ function RunMonitor({ run, providers = [], onClose, onOpenRun = null, copy = dic
     setSelectedProvider(nextProvider);
     setSelectedModel('auto');
   };
-  const reviewerProviders = providers.filter(item => ['local', 'gemini', 'deepseek', 'groq', 'mistral', 'xai'].includes(item.id) && item.available);
+  const reviewerProviders = providers.filter(item => ['local', 'gemini', 'deepseek', 'groq', 'mistral', 'xai', 'nvidia'].includes(item.id) && item.available);
   const selectedReviewer = reviewerProviders.find(item => item.id === reviewProvider);
   const reviewerProviderIds = reviewerProviders.map(item => item.id).join('|');
   useEffect(() => {

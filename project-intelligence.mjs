@@ -151,7 +151,7 @@ export function reliabilityBoard(runs) {
 
 const HELPER_NAMES = {
   xai: 'Grok', claude: 'Claude', gemini: 'Gemini', deepseek: 'DeepSeek',
-  mistral: 'Mistral', groq: 'Groq', local: 'the helper on this computer',
+  mistral: 'Mistral', groq: 'Groq', nvidia: 'NVIDIA', local: 'the helper on this computer',
   codex: 'Codex', openai: 'ChatGPT'
 };
 
