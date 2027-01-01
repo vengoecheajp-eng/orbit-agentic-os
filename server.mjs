@@ -17,7 +17,8 @@ import { createModelCatalog, codexCachedModels } from './model-catalog.mjs';
 import { editableSourcePath } from './workspace-patch.mjs';
 import { agentToolProtocol, executeAgentTool, parseAgentAction } from './agent-tools.mjs';
 import { checkpointPrompt, createRunCheckpoint } from './run-context.mjs';
-import { costStory, interruptDecision, plainRoute } from './run-ledger.mjs';
+import { safeSnapshot } from './door.mjs';
+import { interruptDecision, plainRoute } from './run-ledger.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
@@ -25,7 +26,7 @@ import { declaresDependencies, dependencyRequestHash, hasDependencyChanges } fro
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
-import { actionsLight, publicChecks, safeActionsRef, workflowNames } from './github-actions.mjs';
+import { actionsLight, localWorkflowNames, publicChecks, safeActionsRef } from './github-actions.mjs';
 
 const app = express();
 const ROOT = resolve('.');
@@ -5685,6 +5686,12 @@ async function launchCloudPlan(run, project, provider, continuation = '') {
 }
 
 app.get('/api/health', (_req, res) => { void refreshModelCatalogs(); res.json({ ok: true, providers: providers() }); });
+app.get('/api/door', (_req, res) => {
+  const runs = readdirSync(RUNS_DIR).filter(name => name.endsWith('.json')).flatMap(name => {
+    try { return [JSON.parse(readFileSync(join(RUNS_DIR, name), 'utf8'))]; } catch { return []; }
+  });
+  res.json(safeSnapshot(readProjects(), runs));
+});
 app.get('/api/models', async (req, res) => {
   await refreshModelCatalogs(req.query.refresh === 'true');
   res.json({ providers: providers() });
@@ -7289,15 +7296,6 @@ app.put('/api/projects/:id', (req, res) => {
   project.summary = String(req.body.summary || project.summary || '').trim(); writeProjects(projects);
   res.json(project);
 });
-function localWorkflowNames(repoPath) {
-  if (!repoPath) return [];
-  const directory = join(repoPath, '.github', 'workflows');
-  try {
-    const info = lstatSync(directory);
-    if (!info.isDirectory() || info.isSymbolicLink()) return [];
-    return workflowNames(readdirSync(directory));
-  } catch { return []; }
-}
 app.get('/api/projects/:id/actions', async (req, res) => {
   const project = readProjects().find(item => item.id === req.params.id);
   if (!project) return res.status(404).json({ error: 'Project not found.' });
