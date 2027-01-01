@@ -27,6 +27,7 @@
     "personal:migrate-data": "node scripts/migrate-personal-data.mjs",
     "release:check": "node scripts/release-check.mjs",
     "doctor": "node scripts/doctor.mjs",
+    "door": "node scripts/orbit-door.mjs",
     "security:check": "npm audit --omit=dev && npm run release:check"
   },
   "dependencies": {

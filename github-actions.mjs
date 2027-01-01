@@ -1,9 +1,22 @@
+import { lstatSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
 const WAITING = new Set(['queued', 'in_progress', 'pending', 'waiting', 'requested']);
 const FAILED = new Set(['failure', 'cancelled', 'timed_out', 'startup_failure', 'action_required']);
 const PASSED = new Set(['success', 'skipped', 'neutral']);
 
 export function workflowNames(names) {
   return [...new Set((Array.isArray(names) ? names : []).filter(name => typeof name === 'string' && /^[\w.-]+\.ya?ml$/i.test(name)))].slice(0, 30);
+}
+
+export function localWorkflowNames(repoPath) {
+  if (!repoPath) return [];
+  const directory = join(repoPath, '.github', 'workflows');
+  try {
+    const info = lstatSync(directory);
+    if (!info.isDirectory() || info.isSymbolicLink()) return [];
+    return workflowNames(readdirSync(directory));
+  } catch { return []; }
 }
 
 export function safeActionsRef(value) {
