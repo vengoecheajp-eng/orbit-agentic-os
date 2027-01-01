@@ -28,6 +28,7 @@ import { telegramDependencyMessage } from './telegram-dependency.mjs';
 import { assessSkillSafety, parseSkillMarkdown } from './skill-safety.mjs';
 import { MAX_SKILL_BUNDLE_BYTES, MAX_SKILL_BUNDLE_FILES, MAX_SKILL_METADATA_FIELD_BYTES, MAX_SKILL_SYSTEM_PROMPT_BYTES, canonicalSkillFilePath, canonicalSkillIntegrity, skillImportError, strictSkillFileBytes, validSkillId } from './skill-box.mjs';
 import { fileExtension, githubContentPath, githubRawSkillLocation, githubRepositoryFromUrl, skillCandidateScore, validateGithubSkillUrl } from './skill-source.mjs';
+import { isDirectReviewProvider, reviewMode } from './review-choice.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
@@ -177,14 +178,6 @@ function cloudPlanConfig(provider) {
   if (!definition) return null;
   const settings = readProviderSettings();
   return { ...definition, model: String(settings[definition.settingKey] || process.env[`ORBIT_${provider.toUpperCase()}_MODEL`] || catalogDefault(provider, definition.defaultModel)).trim() };
-}
-function isDirectReviewProvider(provider) {
-  return provider === 'local' || provider === 'gemini' || provider === 'deepseek' || isCloudPlanProvider(provider);
-}
-function reviewMode(value) {
-  const mode = String(value || 'off');
-  if (!['off', 'advisory', 'required'].includes(mode)) throw new Error('Review mode must be off, advisory, or required.');
-  return mode;
 }
 const REVIEW_FILE_LIMIT = 160_000;
 const REVIEW_PATH_LIMIT = 200;
@@ -7046,7 +7039,7 @@ app.post('/api/runs/:id/review', async (req, res) => {
     return res.json({ ok: true, review: run.review });
   }
   const provider = String(req.body?.provider || run.review?.provider || 'local');
-  if (!isDirectReviewProvider(provider)) return res.status(422).json({ error: 'Choose Ollama, Gemini, DeepSeek, Groq, Mistral, or xAI for an independent read-only review.' });
+  if (!isDirectReviewProvider(provider, isCloudPlanProvider)) return res.status(422).json({ error: 'Choose Ollama, Gemini, DeepSeek, Groq, Mistral, or xAI for an independent read-only review.' });
   if (!providers().some(item => item.id === provider && item.available)) return res.status(422).json({ error: 'Selected reviewer is not connected.' });
   if (provider !== 'local' && req.body?.cloudConsent !== true) {
     return res.status(409).json({ error: 'This reviewer is cloud-based. Confirm that a limited, redacted diff may leave this Mac before starting.', requiresCloudConsent: true });
