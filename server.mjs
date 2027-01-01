@@ -42,6 +42,9 @@ import { createExecutionBox } from './execution-box.mjs';
 import { ORBIT_LINK_NAMES, attachPreviewDependencies, detachPreviewDependencies, findPreviewDirectory, linkSharedDirectories, pathEntryExists, previewCommand } from './preview-room.mjs';
 import { findQuestion, missingDependencyApprovalQuestion, missingDependencyName, parseAgentStream } from './agent-notebook.mjs';
 import { allowedProjectMemoryStatus, parsePorcelainV2Z } from './git-notes.mjs';
+import { createTelegramDesk } from './telegram-desk.mjs';
+import { centerFromSecuritySnapshot, refreshSecurityGate, safeSecurityProjectId, securityReviewFor } from './security-lights.mjs';
+import { createProjectBrain } from './project-brain.mjs';
 import { sanitizeGeneratedSvg } from './svg-safety.mjs';
 import { escapeTwiml, validTwilioSignature } from './phone-guard.mjs';
 import { WHATSAPP_WEBHOOK_PATHS, allowedOrigins, configuredPublicOrigin, localAuthority, localPorts, publicRequestKind } from './front-door.mjs';
@@ -1084,44 +1087,7 @@ function setTelegramBotUsername(username) {
   writeFileSync(PROVIDER_SETTINGS_FILE, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
   chmodSync(PROVIDER_SETTINGS_FILE, 0o600);
 }
-function telegramProjectAndPrompt(messageBody) {
-  const projects = readProjects();
-  if (!projects.length) throw new Error('No projects are configured in Orbit.');
-  const source = String(messageBody || '').trim().replace(/^\/(?:task|run|execute)\s+/i, '');
-  const separator = source.indexOf(':');
-  if (separator <= 0) {
-    throw new Error('No task was started. Use “project: instruction”, for example “my-app: fix the login button”.');
-  }
-  const candidate = source.slice(0, separator).trim().toLowerCase();
-  const prompt = source.slice(separator + 1).trim();
-  const project = projects.find(item => item.id.toLowerCase() === candidate || item.name.toLowerCase() === candidate);
-  if (!project) {
-    throw new Error(`I could not find that project. Use /projects to see the available project names.`);
-  }
-  if (!prompt) throw new Error('Type an instruction after the project name.');
-  return { project, prompt };
-}
-function telegramProjectsSummary() {
-  const projects = readProjects();
-  if (!projects.length) return 'No projects are configured in Orbit yet.';
-  return `Projects available in Orbit:\n${projects.map(project => `• ${project.name}`).join('\n')}\n\nTo start work, send: project: instruction`;
-}
-function isTelegramProjectTask(messageBody) {
-  const source = String(messageBody || '').trim().replace(/^\/(?:task|run|execute)\s+/i, '');
-  const separator = source.indexOf(':');
-  if (separator <= 0) return false;
-  const candidate = source.slice(0, separator).trim().toLowerCase();
-  return readProjects().some(project => project.id.toLowerCase() === candidate || project.name.toLowerCase() === candidate);
-}
-function telegramProjectContext() {
-  return readProjects().slice(0, 12).map(project => ({
-    name: project.name,
-    status: project.status || 'unknown',
-    summary: String(project.summary || 'No summary.').slice(0, 500),
-    next: String(project.next || 'No milestone set.').slice(0, 300),
-    progress: Number(project.progress || 0)
-  }));
-}
+const { isTelegramProjectTask, telegramProjectAndPrompt, telegramProjectContext, telegramProjectsSummary } = createTelegramDesk({ readProjects });
 async function telegramCopilotReply(chatId, message) {
   if (!localModelAvailable()) throw new Error('Ollama is not running with a downloaded model. Start Ollama in Orbit Settings to enable the private copilot.');
   const conversations = readTelegramConversations();
@@ -2772,11 +2738,6 @@ function localSecurityPosture(projectId = null) {
   };
 }
 
-function safeSecurityProjectId(id) {
-  const value = String(id || '');
-  if (!/^[a-z0-9][a-z0-9_-]{0,100}$/i.test(value)) throw new Error('Invalid project identifier for security evidence.');
-  return value;
-}
 function securitySnapshotPath(projectId) {
   const directory = join(EVIDENCE_DIR, 'security');
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -2798,36 +2759,6 @@ function writeSecuritySnapshot(project, center, dependencyAudit = null) {
   writeFileSync(securitySnapshotPath(project.id), `${JSON.stringify(snapshot, null, 2)}\n`, { mode: 0o600 });
   chmodSync(securitySnapshotPath(project.id), 0o600);
   return snapshot;
-}
-function rankSecurityChecks(checks) {
-  const blocked = checks.filter(check => check.status === 'blocked');
-  const warnings = checks.filter(check => ['warning', 'needs_review', 'not_run', 'not_available', 'unknown', 'stale'].includes(check.status));
-  return { status: blocked.length ? 'red' : warnings.length ? 'yellow' : 'green', blocked, warnings };
-}
-function centerFromSecuritySnapshot(snapshot) {
-  const center = JSON.parse(JSON.stringify(snapshot.center));
-  center.snapshot = { id: snapshot.id, generatedAt: snapshot.generatedAt, stale: Boolean(center.checks?.some(check => check.stale)) };
-  return center;
-}
-function securityReviewFor(project) {
-  return project?.securityReviews?.privacy || null;
-}
-function refreshSecurityGate(center, language = 'en') {
-  const ranked = rankSecurityChecks(center.checks || []);
-  center.gate = {
-    ...center.gate, ...ranked,
-    label: ranked.status === 'red' ? (language === 'es' ? 'No lanzar' : 'Do not launch') : ranked.status === 'yellow' ? (language === 'es' ? 'Revisión humana requerida' : 'Human review required') : (language === 'es' ? 'Controles técnicos en verde' : 'Technical checks clear'),
-    canLaunch: ranked.status === 'green'
-  };
-  if (center.checks?.some(check => check.stale)) {
-    center.gate.summary = language === 'es'
-      ? 'La evidencia de dependencias está desactualizada. Los hallazgos previos siguen vigentes; ejecuta una nueva auditoría antes de lanzar.'
-      : 'Dependency evidence is out of date. Previous findings remain in effect; run a fresh audit before launch.';
-  }
-  for (const mapping of center.frameworkMappings || []) {
-    mapping.status = center.checks?.find(check => check.id === mapping.id)?.status || 'needs_review';
-  }
-  return center;
 }
 async function createSecuritySnapshot(project, { language = 'en', dependencyAudit = null, previousSnapshot = null } = {}) {
   // Unavailable/skipped audits cannot clear previously established findings.
@@ -3174,94 +3105,7 @@ function readProjectMemoryRecord(project) {
   return readProjectMemoryFile(filePath);
 }
 
-function scanProjectStack(repoPath) {
-  if (!repoPath || !existsSync(repoPath)) return { stack: 'Not detected', dependencies: [], scripts: {} };
-  let repository;
-  try {
-    repository = realpathSync(repoPath);
-    if (!lstatSync(repository).isDirectory()) return { stack: 'Not detected', dependencies: [], scripts: {} };
-  } catch { return { stack: 'Not detected', dependencies: [], scripts: {} }; }
-  const pkgPath = join(repository, 'package.json');
-  let dependencies = [];
-  let scripts = {};
-  if (existsSync(pkgPath)) {
-    let descriptor;
-    try {
-      const before = lstatSync(pkgPath);
-      if (!before.isFile()) throw unsafeProjectMemory('package.json is a symlink or non-regular file.');
-      descriptor = openSync(pkgPath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
-      const stat = fstatSync(descriptor);
-      if (!stat.isFile() || !sameSkillFileIdentity(stat, skillFileIdentity(before))) throw unsafeProjectMemory('package.json changed or is not a regular file.');
-      if (Number(stat.size) > 2 * 1024 * 1024) throw unsafeProjectMemory('package.json exceeds the 2 MB safety limit.');
-      const bytes = readFileSync(descriptor);
-      if (bytes.length > 2 * 1024 * 1024) throw unsafeProjectMemory('package.json exceeds the 2 MB safety limit.');
-      const pkg = JSON.parse(bytes.toString('utf8'));
-      dependencies = Object.keys({ ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) });
-      scripts = pkg.scripts || {};
-    } catch (error) {
-      if (error.code === 'ORBIT_UNSAFE_PROJECT_MEMORY') throw error;
-      if (error.code === 'ELOOP') throw unsafeProjectMemory('package.json must not be a symbolic link.');
-    }
-    finally { if (descriptor !== undefined) closeSync(descriptor); }
-  }
-  const detectedFrameworks = [];
-  if (dependencies.some(d => d.includes('react'))) detectedFrameworks.push('React');
-  if (dependencies.some(d => d.includes('next'))) detectedFrameworks.push('Next.js');
-  if (dependencies.some(d => d.includes('vue'))) detectedFrameworks.push('Vue');
-  if (dependencies.some(d => d.includes('vite'))) detectedFrameworks.push('Vite');
-  if (dependencies.some(d => d.includes('tailwind'))) detectedFrameworks.push('Tailwind CSS');
-  if (dependencies.some(d => d.includes('express'))) detectedFrameworks.push('Express');
-  if (dependencies.some(d => d.includes('supabase'))) detectedFrameworks.push('Supabase');
-  if (dependencies.some(d => d.includes('prisma'))) detectedFrameworks.push('Prisma');
-  if (dependencies.some(d => d.includes('vitest'))) detectedFrameworks.push('Vitest');
-  if (dependencies.some(d => d.includes('jest'))) detectedFrameworks.push('Jest');
-
-  return {
-    stack: detectedFrameworks.length ? detectedFrameworks.join(' + ') : 'Standard Web (HTML/JS)',
-    dependencies: dependencies.slice(0, 20),
-    scripts
-  };
-}
-
-function generateDefaultMemory(project) {
-  const scan = scanProjectStack(project.repoPath);
-  const devCmd = scan.scripts.dev ? 'npm run dev' : scan.scripts.start ? 'npm start' : 'n/a';
-  const buildCmd = scan.scripts.build ? 'npm run build' : 'n/a';
-  const testCmd = scan.scripts.test ? 'npm test' : 'n/a';
-
-  return `# Project Memory: ${project.name}
-Last updated: ${new Date().toISOString().slice(0, 10)}
-
-## 1. Purpose & Target Users
-${project.summary || 'Core initiative and digital product.'}
-Target audience: Primary users and key stakeholders of ${project.name}.
-
-## 2. Technical Stack & Architecture
-- Frameworks: ${scan.stack}
-- Repository Root: ${project.repoPath || 'Unlinked'}
-- Deployment: ${project.deployedUrl || 'Vercel / Production environment'}
-
-## 3. Dev, Test & Build Commands
-- Run dev server: \`${devCmd}\`
-- Run build verification: \`${buildCmd}\`
-- Run tests: \`${testCmd}\`
-
-## 4. Immutable Rules & Guardrails
-- Work only on designated task branches; never push or merge directly to main.
-- Never hardcode secrets, API keys, private tokens, or credentials in repository files.
-- Preserve existing tests, documentation, and architecture patterns.
-- Keep the user interface responsive, clean, and accessible.
-- Maintain test and build integrity before concluding any task.
-
-## 5. Approved Decisions & Completed Features
-- Initial project architecture and baseline workspace initialized.
-${(project.tasks || []).filter(t => t[2]).map(t => `- Completed: ${t[0]}`).join('\n')}
-
-## 6. Known Debt & Active Goals
-- Active Next Milestone: ${project.next || 'Define next milestone'}
-`;
-}
-
+const { generateDefaultMemory, scanProjectStack } = createProjectBrain({ unsafeProjectMemory, skillFileIdentity, sameSkillFileIdentity });
 function readProjectMemory(project) {
   return readProjectMemoryRecord(project).content;
 }
