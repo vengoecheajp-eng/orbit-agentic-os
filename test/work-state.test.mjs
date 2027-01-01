@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { workState, sortWork, recentProjects, filterWork, workTitle, runTime, plainProgress, nextMove } from '../src/work-state.mjs';
+import { workState, sortWork, recentProjects, filterWork, workTitle, runTime, plainProgress, nextMove, whoDecides } from '../src/work-state.mjs';
 
 describe('work-first presentation', () => {
   it('separates waiting, running, unverified review and verified review', () => {
@@ -40,5 +40,7 @@ describe('work-first presentation', () => {
     expect(nextMove({ status: 'awaiting_input' }).es).toBe('Respóndele al ayudante');
     expect(nextMove({ status: 'awaiting_review', gateStatus: 'verified_ready' }).does).toBe('decide');
     expect(nextMove({ status: 'running' })).toBeNull();
+    expect(whoDecides({ status: 'awaiting_review', gateStatus: 'verified_ready' }).es).toContain('tú decides');
+    expect(whoDecides({ status: 'failed' }).es).toContain('dijeron que no');
   });
 });

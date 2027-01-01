@@ -3734,13 +3734,13 @@ app.get('/api/ollama/status', (_req, res) => {
 
 app.post('/api/ollama/start', (_req, res) => {
   try {
-    if (existsSync('/Applications/Ollama.app')) {
+    if (process.platform === 'darwin' && existsSync('/Applications/Ollama.app')) {
       spawn('open', ['-a', 'Ollama']);
-      return res.json({ ok: true, message: 'Iniciando Ollama en macOS...' });
+      return res.json({ ok: true, message: 'Ollama is starting on this Mac.' });
     }
     const proc = spawn('ollama', ['serve'], { detached: true, stdio: 'ignore' });
     proc.unref();
-    res.json({ ok: true, message: 'Servicio Ollama iniciado en segundo plano.' });
+    res.json({ ok: true, message: 'Ollama is starting on this computer.' });
   } catch (err) {
     res.status(500).json({ error: `No se pudo iniciar Ollama: ${err.message}` });
   }
@@ -3748,11 +3748,16 @@ app.post('/api/ollama/start', (_req, res) => {
 
 app.post('/api/ollama/install', (_req, res) => {
   try {
-    if (process.platform === 'win32') {
-      spawn('cmd', ['/c', 'start', 'https://ollama.com/download/OllamaSetup.exe']);
-    } else {
-      spawn('open', ['https://ollama.com/download']);
-    }
+    const url = process.platform === 'win32'
+      ? 'https://ollama.com/download/OllamaSetup.exe'
+      : process.platform === 'darwin'
+        ? 'https://ollama.com/download/Ollama-darwin.zip'
+        : 'https://ollama.com/download';
+    const plan = pageOpenPlan(process.platform, url);
+    if (!plan) return res.status(422).json({ error: 'Open https://ollama.com/download in your browser.' });
+    const child = spawn(plan.command, plan.args, { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
     res.json({ ok: true, message: 'Se abrió la página oficial de descarga de Ollama.' });
   } catch (err) {
     res.status(500).json({ error: err.message });

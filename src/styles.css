@@ -1756,6 +1756,7 @@ body:has(.modal-backdrop) { overflow: hidden; }
 .beginner-now { display: block; color: var(--ink); font-size: 14px; line-height: 1.45; }
 .beginner-path { margin: 8px 0 14px; padding: 16px 16px 14px; border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(180deg, color-mix(in srgb, var(--sky-soft) 70%, var(--surface)), var(--surface)); }
 .beginner-path p { margin: 0 0 14px; font-size: 16px; line-height: 1.45; }
+.beginner-path .beginner-judge { font-size: 15px; }
 .beginner-path .beginner-next { margin-top: 14px; }
 .github-light .new-button { margin-top: 12px; }
 .evaluation-verdict { margin: 8px 0 0; font-size: 15px; line-height: 1.45; }
