@@ -26,7 +26,7 @@ import { projectDirectoryName, starterWorkspaceFiles } from './starter-workspace
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
-import { declaresDependencies, dependencyRequestHash, hasDependencyChanges } from './dependency-gate.mjs';
+import { declaresDependencies, dependencyRequestHash, hasDependencyChanges, safeDependencyRelativePath, summarizeInstallError } from './dependency-gate.mjs';
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
@@ -2080,14 +2080,6 @@ function runBaseCommit(run, project) {
 const DEPENDENCY_FILE_MAX_BYTES = 16 * 1024 * 1024;
 const DEPENDENCY_TOTAL_MAX_BYTES = 64 * 1024 * 1024;
 
-function safeDependencyRelativePath(path) {
-  const value = String(path || '').replaceAll('\\', '/');
-  if (!value || value.startsWith('/') || value.split('/').some(part => !part || part === '.' || part === '..') || /[\u0000-\u001f\u007f]/u.test(value)) {
-    throw new Error(`Orbit cannot safely inspect dependency path ${JSON.stringify(value)}.`);
-  }
-  return value;
-}
-
 function dependencyFileRecord(rootPath, relativePath, info = classifyPath(relativePath)) {
   const path = safeDependencyRelativePath(relativePath);
   if (!info) throw new Error(`Orbit could not classify dependency file ${JSON.stringify(path)}.`);
@@ -2980,13 +2972,6 @@ async function pauseForDependencyApproval(run, project, items, hash, extra = {},
   if (!saved) throw new ExecutionCancelledError();
   notifyMac('Orbit', `${project.name}: an agent is asking to change dependencies.`);
   notifyTelegramDependencyRequest(run, project);
-}
-// The few lines of package-manager output that say what went wrong.
-function summarizeInstallError(output) {
-  const lines = String(output || '').split('\n').map(line => line.replace(/^npm (error|ERR!)\s*/i, '').trim()).filter(Boolean);
-  const useful = lines.filter(line => !/complete log of this run|^A complete log|^\s*at /i.test(line));
-  const flagged = useful.filter(line => /error|not found|404|ENOENT|E\d{3}|could not|failed|missing/i.test(line));
-  return (flagged.length ? flagged : useful).slice(0, 3).join(' · ').slice(0, 400) || 'The package manager exited with an error.';
 }
 // Symlinks named node_modules/.env.local that a branch adds (e.g. an agent ran
 // `git add -A` while Orbit's links were present).

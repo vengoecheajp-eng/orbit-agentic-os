@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { dependencyRequestHash, dependencySource, diffManifest, hasDependencyChanges, installInvocation, registryName } from '../dependency-gate.mjs';
+import { dependencyRequestHash, dependencySource, diffManifest, hasDependencyChanges, installInvocation, registryName, safeDependencyRelativePath, summarizeInstallError } from '../dependency-gate.mjs';
 
 describe('dependency diff', () => {
   it('reports new packages, version changes, and install scripts', () => {
@@ -80,5 +80,19 @@ describe('install commands', () => {
 
   it('updates the lockfile when installing approved dependencies in a worktree', () => {
     expect(installInvocation(project({ extra: ['package-lock.json'] }), 'update').label).toBe('npm install --no-audit --no-fund');
+  });
+});
+
+describe('dependency safety notes', () => {
+  it('keeps a normal file path and refuses one that tries to climb out', () => {
+    expect(safeDependencyRelativePath('apps\\web/package.json')).toBe('apps/web/package.json');
+    expect(() => safeDependencyRelativePath('../secret')).toThrow(/cannot safely inspect/);
+    expect(() => safeDependencyRelativePath('/etc/passwd')).toThrow(/cannot safely inspect/);
+  });
+
+  it('keeps the useful install error and drops the long log', () => {
+    const output = 'npm ERR! 404 Not Found - GET left-pad\n    at Module._load\nA complete log of this run can be found in /tmp/npm.log';
+    expect(summarizeInstallError(output)).toBe('404 Not Found - GET left-pad');
+    expect(summarizeInstallError('')).toBe('The package manager exited with an error.');
   });
 });
