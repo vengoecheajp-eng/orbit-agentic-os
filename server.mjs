@@ -38,7 +38,7 @@ import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarke
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
 import { actionsReport } from './github-actions.mjs';
-import { folderOpenPlan, pageOpenPlan } from './desk-shell.mjs';
+import { folderOpenPlan, pageOpenPlan, shellOpenPlan } from './desk-shell.mjs';
 import { OPEN_MODELS, pickOpenModel, safeOpenModelName } from './open-models.mjs';
 import { generateFallbackConciergeReply } from './concierge-card.mjs';
 import { normalizeProjectTasks, projectTaskDetail, readProjectSourceGraph } from './project-desk.mjs';
@@ -5104,7 +5104,7 @@ app.post('/api/runs/:id/open-terminal', (req, res) => {
       : ROOT;
   if (process.platform !== 'darwin') {
     if (mode === 'agent') return res.status(422).json({ error: 'Interactive Terminal chat is available on macOS. Use Orbit chat on this computer.', path: targetPath });
-    const plan = folderOpenPlan(process.platform, targetPath);
+    const plan = shellOpenPlan(process.platform, targetPath) || folderOpenPlan(process.platform, targetPath);
     if (!plan) return res.status(422).json({ error: `Open this folder yourself: ${targetPath}`, path: targetPath });
     const child = spawn(plan.command, plan.args, { detached: true, stdio: 'ignore' });
     child.on('error', () => {});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computerName, folderOpenPlan } from '../desk-shell.mjs';
+import { computerName, folderOpenPlan, openedPlace, shellOpenPlan } from '../desk-shell.mjs';
 
 describe('opening a folder on this computer', () => {
   it('uses Explorer on Windows and a file manager on Linux, and refuses a broken path', () => {
@@ -9,5 +9,10 @@ describe('opening a folder on this computer', () => {
     expect(folderOpenPlan('win32', 'C:\\bad\npath')).toBeNull();
     expect(computerName('win32').es).toBe('Windows');
     expect(computerName('darwin').en).toBe('Mac');
+    expect(shellOpenPlan('win32', 'C:\\Projects\\toy').method).toBe('Command Prompt');
+    expect(shellOpenPlan('linux', '/home/me/toy').command).toBe('x-terminal-emulator');
+    expect(shellOpenPlan('win32', 'C:\\bad&path')).toBeNull();
+    expect(openedPlace('Command Prompt').es).toBe('la ventana de comandos');
+    expect(openedPlace('Explorer').es).toBe('el Explorador');
   });
 });
