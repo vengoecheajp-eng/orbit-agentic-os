@@ -192,6 +192,15 @@ const CLOUD_PLAN_PROVIDERS = {
       { id: 'grok-3', label: 'Grok 3' },
       { id: 'grok-3-mini', label: 'Grok 3 Mini (fast)' }
     ]
+  },
+  nvidia: {
+    label: 'NVIDIA', envKey: 'NVIDIA_API_KEY', settingKey: 'nvidiaModel', baseUrl: 'https://integrate.api.nvidia.com/v1', defaultModel: 'nvidia/nemotron-3.5-lightning-30b-a3b', detail: 'Open models on NVIDIA cloud',
+    models: [
+      { id: 'nvidia/nvidia-nemotron-nano-9b-v2', label: 'Nemotron Nano 9B' },
+      { id: 'nvidia/nemotron-3-nano-30b-a3b', label: 'Nemotron 3 Nano' },
+      { id: 'nvidia/nemotron-3.5-lightning-30b-a3b', label: 'Nemotron 3.5 Lightning' },
+      { id: 'nvidia/llama-3.3-nemotron-super-49b-v1.5', label: 'Nemotron Super 49B' }
+    ]
   }
 };
 
@@ -4933,7 +4942,7 @@ app.post('/api/runs/:id/review', async (req, res) => {
     return res.json({ ok: true, review: run.review });
   }
   const provider = String(req.body?.provider || run.review?.provider || 'local');
-  if (!isDirectReviewProvider(provider, isCloudPlanProvider)) return res.status(422).json({ error: 'Choose Ollama, Gemini, DeepSeek, Groq, Mistral, or xAI for an independent read-only review.' });
+  if (!isDirectReviewProvider(provider, isCloudPlanProvider)) return res.status(422).json({ error: 'Choose Ollama, Gemini, DeepSeek, Groq, Mistral, NVIDIA, or xAI for an independent read-only review.' });
   if (!providers().some(item => item.id === provider && item.available)) return res.status(422).json({ error: 'Selected reviewer is not connected.' });
   if (provider !== 'local' && req.body?.cloudConsent !== true) {
     return res.status(409).json({ error: 'This reviewer is cloud-based. Confirm that a limited, redacted diff may leave this Mac before starting.', requiresCloudConsent: true });
@@ -6422,7 +6431,7 @@ app.get('/api/watchdog/report', (_req, res) => {
 // Text generation with whichever model the user connected. Used by features
 // that need an answer rather than a code change (the Idea Foundry).
 // ---------------------------------------------------------------------------
-const TEXT_PROVIDER_ORDER = ['gemini', 'claude', 'deepseek', 'mistral', 'xai', 'groq', 'local', 'codex'];
+const TEXT_PROVIDER_ORDER = ['gemini', 'claude', 'deepseek', 'mistral', 'xai', 'nvidia', 'groq', 'local', 'codex'];
 function textProviders() {
   const available = new Map(providers().filter(item => item.available).map(item => [item.id, item]));
   return TEXT_PROVIDER_ORDER.filter(id => available.has(id)).map(id => ({ id, label: available.get(id).label, local: id === 'local' }));
