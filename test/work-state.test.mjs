@@ -40,6 +40,8 @@ describe('work-first presentation', () => {
     expect(nextMove({ status: 'awaiting_input' }).es).toBe('Respóndele al ayudante');
     expect(nextMove({ status: 'awaiting_review', gateStatus: 'verified_ready' }).does).toBe('decide');
     expect(nextMove({ status: 'running' })).toBeNull();
+    expect(nextMove({ status: 'awaiting_dependency_approval' }).es).toBe('Mira los paquetes');
+    expect(whoDecides({ status: 'awaiting_dependency_approval' }).es).toContain('digas que sí');
     expect(whoDecides({ status: 'awaiting_review', gateStatus: 'verified_ready' }).es).toContain('tú decides');
     expect(whoDecides({ status: 'failed' }).es).toContain('dijeron que no');
   });

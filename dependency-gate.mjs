@@ -81,6 +81,18 @@ export function safeDependencyRelativePath(path) {
   return value;
 }
 
+const PROJECT_SETUP_RULES = Object.freeze({
+  npm: { folder: 'node_modules' },
+  python: { folder: '.venv' },
+  composer: { folder: 'vendor', lockfile: 'composer.lock' },
+  hex: { folder: 'deps', lockfile: 'mix.lock' },
+  pub: { folder: '.dart_tool', lockfile: 'pubspec.lock' }
+});
+
+export function projectSetupRule(ecosystem) {
+  return PROJECT_SETUP_RULES[ecosystem] || null;
+}
+
 export function summarizeInstallError(output) {
   const lines = String(output || '').split('\n').map(line => line.replace(/^npm (error|ERR!)\s*/i, '').trim()).filter(Boolean);
   const useful = lines.filter(line => !/complete log of this run|^A complete log|^\s*at /i.test(line));
