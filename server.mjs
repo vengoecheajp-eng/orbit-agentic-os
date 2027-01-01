@@ -26,7 +26,7 @@ import { chooseProvider as chooseAvailableProvider, isSimpleLocalTask } from './
 import { projectDirectoryName, starterWorkspaceFiles } from './starter-workspace.mjs';
 import { telegramDependencyMessage } from './telegram-dependency.mjs';
 import { assessSkillSafety, parseSkillMarkdown } from './skill-safety.mjs';
-import { canonicalSkillFilePath, skillImportError, strictSkillFileBytes, validSkillId } from './skill-box.mjs';
+import { MAX_SKILL_BUNDLE_BYTES, MAX_SKILL_BUNDLE_FILES, MAX_SKILL_METADATA_FIELD_BYTES, MAX_SKILL_SYSTEM_PROMPT_BYTES, canonicalSkillFilePath, canonicalSkillIntegrity, skillImportError, strictSkillFileBytes, validSkillId } from './skill-box.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
@@ -3073,13 +3073,6 @@ const SKILL_TEXT_EXTENSIONS = new Set([
 ]);
 const SKILL_BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf', '.docx', '.pptx', '.xlsx']);
 const SKILL_BUNDLE_EXTENSIONS = new Set([...SKILL_TEXT_EXTENSIONS, ...SKILL_BINARY_EXTENSIONS]);
-const MAX_SKILL_BUNDLE_FILES = 48;
-const MAX_SKILL_BUNDLE_BYTES = 500000;
-// The parsed instruction text is duplicated in some package formats (once as
-// systemPrompt and once in SKILL.md). Bound it independently so a hand-edited
-// local record cannot turn review/runtime validation into an unbounded read.
-const MAX_SKILL_SYSTEM_PROMPT_BYTES = 500000;
-const MAX_SKILL_METADATA_FIELD_BYTES = 16384;
 const MAX_STORED_SKILL_BYTES = 2 * 1024 * 1024;
 function githubRawSkillLocation(url) {
   if (url.hostname !== 'raw.githubusercontent.com') return null;
@@ -3316,58 +3309,6 @@ function parseImportedSkillJson(content, fallbackId) {
   }
   normalized.name ||= id;
   return normalized;
-}
-function canonicalSkillIntegrity(skill) {
-  if (!skill || typeof skill !== 'object' || Array.isArray(skill) || !validSkillId(skill.id)) throw skillImportError('Stored skill metadata is invalid.');
-  if (typeof skill.systemPrompt !== 'string' || !skill.systemPrompt.trim()) throw skillImportError('Stored skill instructions are missing.');
-  if (Buffer.byteLength(skill.systemPrompt, 'utf8') > MAX_SKILL_SYSTEM_PROMPT_BYTES) throw skillImportError('Stored skill instructions exceed the 500 KB safety limit.');
-  const sourceFiles = Array.isArray(skill.bundleFiles) && skill.bundleFiles.length
-    ? skill.bundleFiles
-    : [{ path: 'SKILL.md', content: skill.systemPrompt, main: true }];
-  if (sourceFiles.length > MAX_SKILL_BUNDLE_FILES) throw skillImportError('Skill package contains too many files.');
-  const seen = new Set();
-  let totalBytes = 0;
-  let mainCount = 0;
-  const files = sourceFiles.map(file => {
-    if (!file || typeof file !== 'object') throw skillImportError('Skill package contains an invalid file record.');
-    const path = canonicalSkillFilePath(file.path);
-    const collisionKey = path.toLowerCase();
-    if (seen.has(collisionKey)) throw skillImportError('Skill package contains duplicate file paths.');
-    seen.add(collisionKey);
-    const bytes = strictSkillFileBytes(file);
-    totalBytes += bytes.length;
-    if (totalBytes > MAX_SKILL_BUNDLE_BYTES) throw skillImportError('Skill package exceeds the 500 KB safety limit.');
-    const main = file.main === true;
-    if (main) mainCount += 1;
-    return {
-      path,
-      content: file.content,
-      ...(file.encoding === 'base64' ? { encoding: 'base64', byteSize: bytes.length } : {}),
-      contentHash: createHash('sha256').update(bytes).digest('hex'),
-      ...(main ? { main: true } : {})
-    };
-  });
-  if (mainCount > 1) throw skillImportError('Skill package must not declare more than one main file.');
-
-  const executionMetadata = {};
-  for (const field of ['id', 'name', 'description', 'category', 'preferredModel', 'mode', 'systemPrompt']) {
-    if (skill[field] !== undefined && typeof skill[field] !== 'string') throw skillImportError(`Stored skill ${field} must be text.`);
-    const value = String(skill[field] || '');
-    if (field !== 'systemPrompt' && Buffer.byteLength(value, 'utf8') > MAX_SKILL_METADATA_FIELD_BYTES) {
-      throw skillImportError(`Stored skill ${field} exceeds the metadata safety limit.`);
-    }
-    executionMetadata[field] = value;
-  }
-  const canonicalFiles = [...files]
-    .sort((a, b) => a.path.localeCompare(b.path))
-    .map(file => ({ path: file.path, encoding: file.encoding || 'utf8', byteSize: file.byteSize ?? Buffer.byteLength(file.content, 'utf8'), contentHash: file.contentHash, main: file.main === true }));
-  const digest = createHash('sha256').update(JSON.stringify({ version: 1, metadata: executionMetadata, files: canonicalFiles })).digest('hex');
-  const safetyText = [
-    ...['name', 'description', 'category', 'preferredModel', 'mode'].map(field => `${field}: ${executionMetadata[field]}`),
-    skill.systemPrompt,
-    ...files.filter(file => file.encoding !== 'base64').map(file => `# ${file.path}\n${file.content}`)
-  ].join('\n\n');
-  return { digest, files, safety: assessSkillSafety(safetyText) };
 }
 function inspectedSkillRecord(skill) {
   const integrity = canonicalSkillIntegrity(skill);
