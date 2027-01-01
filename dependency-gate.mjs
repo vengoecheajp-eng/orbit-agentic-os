@@ -86,11 +86,31 @@ const PROJECT_SETUP_RULES = Object.freeze({
   python: { folder: '.venv' },
   composer: { folder: 'vendor', lockfile: 'composer.lock' },
   hex: { folder: 'deps', lockfile: 'mix.lock' },
-  pub: { folder: '.dart_tool', lockfile: 'pubspec.lock' }
+  pub: { folder: '.dart_tool', lockfile: 'pubspec.lock' },
+  // These download into a shared cache, not a project folder. The install
+  // command only fetches. It does not build the packages.
+  cargo: { memory: true, fetchesOnly: true, lockfile: 'Cargo.lock' },
+  go: { memory: true, fetchesOnly: true, lockfile: 'go.sum' }
 });
 
 export function projectSetupRule(ecosystem) {
   return PROJECT_SETUP_RULES[ecosystem] || null;
+}
+
+export function setupMemoryKey(ecosystem, directory, lockText) {
+  const folder = String(directory || '.').replaceAll('\\', '/').replace(/^\.\//, '') || '.';
+  const lock = createHash('sha256').update(String(lockText ?? '')).digest('hex').slice(0, 16);
+  return `${ecosystem}:${folder}:${lock}`;
+}
+
+export function rememberedSetup(memory, key) {
+  return Boolean(key && memory && Object.prototype.hasOwnProperty.call(memory, key));
+}
+
+export function rememberSetup(memory, key, at) {
+  const next = { ...(memory && typeof memory === 'object' ? memory : {}) };
+  if (key) next[key] = at || new Date().toISOString();
+  return next;
 }
 
 export function summarizeInstallError(output) {

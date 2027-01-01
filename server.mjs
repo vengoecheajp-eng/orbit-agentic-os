@@ -33,7 +33,7 @@ import { createReviewPack } from './review-pack.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, evaluationVerdict, boardVerdict, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
-import { customIndexEcosystems, declaresDependencies, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, expectedInstallLockfiles, hasDependencyChanges, installStepSignature, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, projectSetupRule, publicNpmRegistry, registryDisplay, safeDependencyRelativePath, summarizeInstallError } from './dependency-gate.mjs';
+import { customIndexEcosystems, declaresDependencies, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, expectedInstallLockfiles, hasDependencyChanges, installStepSignature, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, projectSetupRule, publicNpmRegistry, registryDisplay, rememberSetup, rememberedSetup, safeDependencyRelativePath, setupMemoryKey, summarizeInstallError } from './dependency-gate.mjs';
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
@@ -1381,6 +1381,25 @@ function dependencySetupRequest(project, plans) {
 // A newly connected project often declares dependencies that were never
 // installed. Detection is read-only; installation only follows an explicit
 // dependency approval and defaults to package scripts disabled.
+function setupMemoryFile(project) {
+  const id = String(project?.id || '').replace(/[^a-zA-Z0-9._-]/g, '');
+  return id ? join(DATA, 'dependency-setup', `${id}.json`) : '';
+}
+function readSetupMemory(project) {
+  const file = setupMemoryFile(project);
+  if (!file || !existsSync(file)) return {};
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
+}
+function writeSetupMemory(project, memory) {
+  const file = setupMemoryFile(project);
+  if (!file) return;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(memory, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
+}
 function projectDependencySetupPlans(project) {
   if (!project.repoPath || !existsSync(project.repoPath)) return [];
   assertDependencyTreeSafe(project.repoPath);
@@ -1388,8 +1407,16 @@ function projectDependencySetupPlans(project) {
   for (const { directory, ecosystem } of detectProjects(project.repoPath)) {
     const setup = projectSetupRule(ecosystem);
     if (!setup || !ECOSYSTEMS[ecosystem]?.install) continue;
-    if (pathEntryExists(join(directory, setup.folder)) || !gitIgnores(directory, setup.folder)) continue;
-    if (setup.lockfile && !existsSync(join(directory, setup.lockfile))) continue;
+    const relativeDirectory = relative(project.repoPath, directory) || '.';
+    let memoryKey = '';
+    if (setup.memory) {
+      if (!setup.lockfile || !existsSync(join(directory, setup.lockfile))) continue;
+      memoryKey = setupMemoryKey(ecosystem, relativeDirectory, readFileSync(join(directory, setup.lockfile)));
+      if (rememberedSetup(readSetupMemory(project), memoryKey)) continue;
+    } else {
+      if (pathEntryExists(join(directory, setup.folder)) || !gitIgnores(directory, setup.folder)) continue;
+      if (setup.lockfile && !existsSync(join(directory, setup.lockfile))) continue;
+    }
     if (ecosystem === 'npm' && !declaresDependencies(readManifestText(readFileSync(join(directory, 'package.json'), 'utf8')))) continue;
     if (ecosystem === 'python') {
       const tool = ECOSYSTEMS.python.toolFor(directory);
@@ -1402,9 +1429,10 @@ function projectDependencySetupPlans(project) {
     const restrictedSteps = ECOSYSTEMS[ecosystem].install(directory, 'frozen', { ignoreScripts: true, dependencies });
     const enabledCommand = enabledSteps.map(stepLabel).join(' && ');
     const restrictedCommand = restrictedSteps.map(stepLabel).join(' && ');
-    const scriptsCanBeDisabled = !ECOSYSTEMS[ecosystem].scriptWarning || installStepSignature(enabledSteps) !== installStepSignature(restrictedSteps);
-    const scriptsDisabled = !ECOSYSTEMS[ecosystem].scriptWarning || scriptsCanBeDisabled;
-    const requiresScriptsConsent = Boolean(ECOSYSTEMS[ecosystem].scriptWarning) && !scriptsCanBeDisabled;
+    const fetchesOnly = setup.fetchesOnly === true;
+    const scriptsCanBeDisabled = fetchesOnly || !ECOSYSTEMS[ecosystem].scriptWarning || installStepSignature(enabledSteps) !== installStepSignature(restrictedSteps);
+    const scriptsDisabled = fetchesOnly || !ECOSYSTEMS[ecosystem].scriptWarning || scriptsCanBeDisabled;
+    const requiresScriptsConsent = !fetchesOnly && Boolean(ECOSYSTEMS[ecosystem].scriptWarning) && !scriptsCanBeDisabled;
     const sourceReview = dependencySourceReview(project.repoPath, [{ ecosystem, directory: relative(project.repoPath, directory) || '.' }]);
     const manualRegistry = sourceReview.customIndexes.includes(ecosystem);
     plans.push({
@@ -1416,7 +1444,8 @@ function projectDependencySetupPlans(project) {
       scriptsCanBeDisabled,
       requiresScriptsConsent,
       manualRegistry,
-      sourceInputs: sourceReview.inputs
+      sourceInputs: sourceReview.inputs,
+      ...(memoryKey ? { memoryKey } : {})
     });
   }
   return plans;
@@ -1483,6 +1512,14 @@ async function ensureProjectDependencies(project, plans, execution = null, { all
     const after = dependencySetupRequest(project, plans);
     if (JSON.stringify(after.inputs) !== JSON.stringify(setupBaselineInputs)) {
       results.push({ ok: false, ecosystem: 'setup', directory: '.', label: 'post-install dependency integrity check', changed: true, currentHash: after.hash, currentInputs: after.inputs, output: 'The package manager changed a manifest or configuration file after approval. Review those new changes before any project code runs.' });
+    }
+  }
+  if (results.length && results.every(result => result.ok)) {
+    const remembered = (plans || []).filter(plan => plan.memoryKey && results.some(result => result.ok && result.ecosystem === plan.ecosystem && result.directory === plan.directory));
+    if (remembered.length) {
+      let memory = readSetupMemory(project);
+      for (const plan of remembered) memory = rememberSetup(memory, plan.memoryKey);
+      writeSetupMemory(project, memory);
     }
   }
   return results;
