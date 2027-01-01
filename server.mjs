@@ -26,6 +26,7 @@ import { chooseProvider as chooseAvailableProvider, isSimpleLocalTask } from './
 import { projectDirectoryName, starterWorkspaceFiles } from './starter-workspace.mjs';
 import { telegramDependencyMessage } from './telegram-dependency.mjs';
 import { assessSkillSafety, parseSkillMarkdown } from './skill-safety.mjs';
+import { canonicalSkillFilePath, skillImportError, strictSkillFileBytes, validSkillId } from './skill-box.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
@@ -3292,8 +3293,6 @@ function agencySkillSource(sourceId) {
   if (typeof sourceId !== 'string' || !sourceId.startsWith('agency:')) return null;
   return agencySkillsCatalog().find(skill => skill.sourceId === sourceId) || null;
 }
-function validSkillId(id) { return typeof id === 'string' && id.length > 0 && id.length <= 100 && !/[^a-z0-9_-]/i.test(id); }
-function skillImportError(message, status = 422) { return Object.assign(new Error(message), { skillImportStatus: status }); }
 function skillStoragePath(id) {
   if (!validSkillId(id)) throw skillImportError('Skill ID must contain 1–100 letters, digits, underscores, or hyphens.');
   const file = resolve(SKILLS_DIR, `${id}.json`);
@@ -3317,28 +3316,6 @@ function parseImportedSkillJson(content, fallbackId) {
   }
   normalized.name ||= id;
   return normalized;
-}
-function canonicalSkillFilePath(value) {
-  const path = String(value || '');
-  if (!path || path.length > 300 || path.startsWith('/') || path.includes('\\') || path.includes(':') || /[\x00-\x1f\x7f]/.test(path)) {
-    throw skillImportError('Skill package contains an unsafe file path.');
-  }
-  const parts = path.split('/');
-  const windowsDeviceName = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
-  if (parts.some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git' || /[. ]$/.test(part) || windowsDeviceName.test(part))) {
-    throw skillImportError('Skill package contains an unsafe file path.');
-  }
-  return parts.join('/');
-}
-function strictSkillFileBytes(file) {
-  if (typeof file.content !== 'string') throw skillImportError('Every skill package file must contain text or base64 data.');
-  if (!file.encoding || file.encoding === 'utf8') return Buffer.from(file.content, 'utf8');
-  if (file.encoding !== 'base64') throw skillImportError('Skill package contains an unsupported file encoding.');
-  const compact = file.content.replace(/\s/g, '');
-  if (!compact || compact.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact)) throw skillImportError('Skill package contains invalid base64 data.');
-  const bytes = Buffer.from(compact, 'base64');
-  if (bytes.toString('base64').replace(/=+$/, '') !== compact.replace(/=+$/, '')) throw skillImportError('Skill package contains invalid base64 data.');
-  return bytes;
 }
 function canonicalSkillIntegrity(skill) {
   if (!skill || typeof skill !== 'object' || Array.isArray(skill) || !validSkillId(skill.id)) throw skillImportError('Stored skill metadata is invalid.');
