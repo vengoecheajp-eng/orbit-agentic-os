@@ -389,7 +389,7 @@ function App() {
         <section className="overview-next"><div className="panel"><div className="panel-title"><div><p className="eyebrow">{copy.nextSteps}</p><h2>{copy.momentum}</h2></div><button className="icon-button" onClick={() => setActive('projects')} aria-label={localeText('Open project task workspaces', 'Abrir espacios de tareas de proyectos')}><MoreHorizontal size={18}/></button></div>{upcoming.length ? upcoming.map(({project, task, index}) => <TaskRow key={`${project.id}-${index}`} task={task} project={project} index={index} runs={runs} onRunTask={handleRunTask} onInspectRun={openRunMonitor} onToggle={() => toggleTask(project.id,index)}/>) : <div className="inbox-empty" style={{ minHeight: 180, margin: '6px 0', padding: 20 }}><div style={{ width: 38, height: 38, fontSize: 18 }}>✓</div><h3 style={{ margin: '8px 0 2px', fontSize: 13 }}>{copy.allTasksCompleted}</h3><p style={{ fontSize: 11 }}>{copy.allTasksCompletedDetail}</p></div>}</div></section>
       </>}
       {active === 'projects' && <ProjectsPage projects={projects} runs={runs} copy={copy} onOpenProject={setSelected}/>}
-      {active === 'agents' && <AgentConsole projects={connectedProjects} providers={providers} runs={runs} copy={copy} refresh={loadControlPlane} initialRunId={inspectRunId} onInitialRunHandled={() => setInspectRunId(null)} initialConfig={agentPrefill} onPrefillHandled={() => setAgentPrefill(null)}/>}
+      {active === 'agents' && <AgentConsole projects={connectedProjects} providers={providers} runs={runs} copy={copy} refresh={loadControlPlane} initialRunId={inspectRunId} onInitialRunHandled={() => setInspectRunId(null)} initialConfig={agentPrefill} onPrefillHandled={() => setAgentPrefill(null)} onOpenPackages={() => setShowInbox(true)}/>}
       {active === 'foundry' && <IdeaFoundry copy={copy} providers={providers} onCreated={loadControlPlane} onNavigate={setActive}/>}
       {active === 'skills' && <SkillHub copy={copy}/>}
       {active === 'settings' && <><LocalProfile profile={profile} onChange={setProfile} copy={copy}/><div className="panel backup-panel" style={{ marginTop: 16 }}><p className="eyebrow">{copy.backupTitle}</p><h2>{copy.backupTitle}</h2><p className="settings-copy">{copy.backupSubtitle}</p><a href="/api/backup" className="new-button" style={{ display: 'inline-flex', textDecoration: 'none', width: 'fit-content', marginTop: 10 }}>{copy.backupBtn}</a></div><div className="panel backup-panel" style={{ marginTop: 16 }}><p className="eyebrow">{copy.tokensAndBalances}</p><h2>{copy.tokensAndBalances}</h2><p className="settings-copy">{language === 'es' ? 'Uso y saldos estimados por proveedor.' : 'Usage and estimated balances per provider.'}</p><button type="button" className="new-button" style={{ width: 'fit-content', marginTop: 10 }} onClick={() => setShowCredits(true)}>{copy.tokensAndBalances}</button></div><SettingsPanel projects={connectedProjects} providers={providers} refresh={loadControlPlane} onOpenGenesis={() => { localStorage.removeItem('orbit-concierge-dismissed'); setShowGenesis(true); }} language={language}/></>}
@@ -415,7 +415,7 @@ function App() {
     {showCredits && <CreditsUsageModal language={language} onClose={() => setShowCredits(false)} onOpenSettings={() => { setShowCredits(false); setActive('settings'); }} />}
     <GlobalAgentDock runs={runs} onOpen={openRunMonitor} onShowAll={() => setShowAllAgents(true)}/>
     {runMonitor && (
-      <RunMonitor key={runMonitor.id} run={runMonitor} providers={providers} copy={copy} onOpenRun={openRunMonitor} onClose={closeRunMonitor}/>
+      <RunMonitor key={runMonitor.id} run={runMonitor} providers={providers} copy={copy} onOpenRun={openRunMonitor} onOpenPackages={() => setShowInbox(true)} onClose={closeRunMonitor}/>
     )}
     {runMonitorId && !runMonitor && <RunLoadingModal error={monitorError} onClose={closeRunMonitor}/>}
     {showNotifications && <RunListModal title={localeText('Notifications', 'Notificaciones')} runs={attentionRuns} onClose={() => setShowNotifications(false)} onOpen={run => { setShowNotifications(false); openRunMonitor(run); }}/>}
@@ -954,7 +954,8 @@ function DependencyReview({ item, onDecided }) {
   const [error, setError] = useState('');
   const pick = pair => t(pair[0], pair[1]);
   const manifests = request.manifests || [];
-  const canSkipScripts = manifests.some(manifest => manifest.installCommandWithoutScripts);
+  const plans = request.setupPlans || [];
+  const canSkipScripts = manifests.some(manifest => manifest.installCommandWithoutScripts) || plans.some(plan => plan.requiresScriptsConsent || (plan.scriptsCanBeDisabled && plan.commandWithScripts && plan.commandWithScripts !== plan.command));
   const decide = async (action, options = {}) => {
     setBusy(options.allowScripts ? 'approve-scripts' : action); setError('');
     try {
@@ -992,11 +993,19 @@ function DependencyReview({ item, onDecided }) {
   };
   return <div className="dependency-review">
     <div className="dependency-review-head">
-      <p className="eyebrow">{localeText('DEPENDENCY APPROVAL', 'APROBACIÓN DE DEPENDENCIAS')}</p>
-      <p>{localeText('The agent changed what this project installs, but nothing has been installed. Approve to install it in the isolated worktree and run the checks, or reject to have the agent continue without it.', 'El agente cambió lo que instala este proyecto, pero no se ha instalado nada. Apruébalo para instalarlo en el worktree aislado y ejecutar las verificaciones, o recházalo para que el agente continúe sin ello.')}</p>
+      <p className="eyebrow">{localeText('PACKAGES', 'PAQUETES')}</p>
+      <p>{plans.length && !manifests.length
+        ? localeText('This project needs packages that are not installed yet. Nothing is installed until you say yes.', 'Este proyecto necesita paquetes que todavía no están. No se instala nada hasta que tú digas que sí.')
+        : localeText('The agent changed what this project installs, but nothing has been installed. Approve to install it in the isolated worktree and run the checks, or reject to have the agent continue without it.', 'El agente cambió lo que instala este proyecto, pero no se ha instalado nada. Apruébalo para instalarlo en el worktree aislado y ejecutar las verificaciones, o recházalo para que el agente continúe sin ello.')}</p>
       {request.installError && <div className="dependency-install-error" role="alert"><strong>{localeText('Install failed', 'La instalación falló')}</strong> <code>{request.installError.command}</code><p>{request.installError.summary}</p><p>{localeText('Reject to have the agent continue without these packages, or approve again to retry.', 'Recházalos para que el agente continúe sin estos paquetes, o apruébalos de nuevo para reintentar.')}</p></div>}
       {request.previouslyRejected && <p className="dependency-note danger">{localeText('You rejected this same list before. The agent asked for it again.', 'Ya rechazaste esta misma lista. El agente la volvió a pedir.')}</p>}
     </div>
+    {plans.length > 0 && <ul className="dependency-review">
+      {plans.map(plan => <li key={`${plan.ecosystem}-${plan.directory}`} className="dependency-entry">
+        <div className="dependency-entry-head"><strong>{plan.ecosystem}</strong><code>{plan.command}</code><span className="dependency-section">{plan.directory}</span></div>
+        {plan.manualRegistry && <p className="dependency-note danger">{localeText('This list points to a private store. Orbit will not install it. Do it by hand.', 'Esta lista apunta a una tienda privada. Orbit no la instala. Hazlo a mano.')}</p>}
+      </li>)}
+    </ul>}
     {manifests.map(manifest => <div key={manifest.path} className="dependency-manifest">
       <p className="dependency-manifest-path"><FileCode size={12}/> {manifest.path} <span className="dependency-ecosystem">{manifest.ecosystemLabel || manifest.ecosystem}</span></p>
       {DEPENDENCY_KIND_NOTES[manifest.kind] && <p className={`dependency-note ${manifest.kind === 'raw' ? 'warn' : 'danger'}`}>{pick(DEPENDENCY_KIND_NOTES[manifest.kind])}</p>}
@@ -4277,7 +4286,7 @@ function ProjectConnection({ project, copy, refresh }) {
   </div>;
 }
 
-function AgentConsole({ projects, providers, runs, copy, refresh, initialRunId, onInitialRunHandled, initialConfig, onPrefillHandled }) {
+function AgentConsole({ projects, providers, runs, copy, refresh, initialRunId, onInitialRunHandled, initialConfig, onPrefillHandled, onOpenPackages = null }) {
   const [savedComposer] = useState(() => { try { return JSON.parse(sessionStorage.getItem('orbit-agent-composer') || '{}'); } catch { return {}; } });
   const [projectId, setProjectId] = useState(savedComposer.projectId || projects[0]?.id || '');
   const [provider, setProvider] = useState(savedComposer.provider || 'auto');
@@ -4561,7 +4570,7 @@ function AgentConsole({ projects, providers, runs, copy, refresh, initialRunId, 
       />
     )}
     {activeRun && (
-      <RunMonitor key={activeRun.id} run={activeRun} providers={providers} copy={copy} onOpenRun={inspectRun} onClose={() => { activeRunIdRef.current = null; setActiveRun(null); setActiveRunId(null); }}/>
+      <RunMonitor key={activeRun.id} run={activeRun} providers={providers} copy={copy} onOpenRun={inspectRun} onOpenPackages={onOpenPackages} onClose={() => { activeRunIdRef.current = null; setActiveRun(null); setActiveRunId(null); }}/>
     )}
     {activeGroupId && <ParallelComparator groupId={activeGroupId} copy={copy} returnFocusRef={promptRef} onClose={() => setActiveGroupId(null)}/>}
   </section>;
@@ -4705,7 +4714,7 @@ function statusCopy(status) {
   if (status === 'running') return spanish ? ['En progreso', 'El agente está trabajando. Esta pantalla se actualiza automáticamente.'] : ['In progress', 'The agent is actively working. This screen updates automatically.'];
   if (status === 'awaiting_input') return spanish ? ['Esperando tu respuesta', 'El agente se detuvo para hacer una pregunta antes de continuar.'] : ['Awaiting your input', 'The agent paused to ask a question before continuing.'];
   if (status === 'needs_model') return spanish ? ['Necesita un modelo más capaz', 'El modelo local indicó que esta tarea requiere un agente más potente.'] : ['Needs stronger model', 'Local model flagged that this task requires a more capable agent.'];
-  if (status === 'awaiting_dependency_approval') return spanish ? ['Esperando aprobación de dependencias', 'El agente quiere añadir paquetes. No se instala nada hasta que lo apruebes en la bandeja de revisión.'] : ['Awaiting dependency approval', 'The agent wants to add packages. Nothing is installed until you approve them in the Inbox.'];
+  if (status === 'awaiting_dependency_approval') return spanish ? ['Esperando tu sí para los paquetes', 'Hay paquetes que todavía no están. No se instala nada hasta que tú digas que sí.'] : ['Waiting for your yes on the packages', 'Packages are not installed yet. Nothing is installed until you say yes.'];
   if (status === 'awaiting_review') return spanish ? ['Esperando tu revisión', 'El agente terminó. Los cambios permanecen aislados hasta su aprobación.'] : ['Awaiting your review', 'The agent finished. Changes remain isolated until approved.'];
   if (status === 'failed') return spanish ? ['Ejecución fallida', 'El agente se detuvo antes de completar el trabajo. No hay cambios esperando aprobación.'] : ['Run failed', 'The agent stopped before completing the work. There are no changes waiting for approval.'];
   if (status === 'cancelled') return spanish ? ['Detenido por el usuario', 'La ejecución fue interrumpida a tu solicitud.'] : ['Stopped by user', 'Execution was interrupted and halted on your request.'];
@@ -4822,7 +4831,7 @@ function ActivityStepItem({ step, isLast }) {
   );
 }
 
-function RunMonitor({ run, providers = [], onClose, onOpenRun = null, copy = dictionaries.en }) {
+function RunMonitor({ run, providers = [], onClose, onOpenRun = null, onOpenPackages = null, copy = dictionaries.en }) {
   const dialogRef = useDialogFocus(onClose);
   const localeText = useLocaleText();
   const draftKey = `orbit-run-composer:${run.id}`;
@@ -5105,6 +5114,7 @@ function RunMonitor({ run, providers = [], onClose, onOpenRun = null, copy = dic
             </div>
           </div>
           <BeginnerPath run={run} onMove={kind => {
+            if (kind === 'packages') { onOpenPackages?.(); return; }
             const target = kind === 'answer' ? 'orbit-answer' : kind === 'decide' ? 'orbit-decide' : kind === 'look' ? 'orbit-look' : '';
             if (target) document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             if (kind === 'answer') document.querySelector('#orbit-answer textarea')?.focus();

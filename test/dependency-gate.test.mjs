@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { customIndexEcosystems, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, dependencySource, diffManifest, expectedInstallLockfiles, hasDependencyChanges, installInvocation, installStepSignature, lockedPublicSourceEnv, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, publicNpmRegistry, registryDisplay, registryName, safeDependencyRelativePath, summarizeInstallError } from '../dependency-gate.mjs';
+import { customIndexEcosystems, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, dependencySource, diffManifest, expectedInstallLockfiles, hasDependencyChanges, installInvocation, installStepSignature, lockedPublicSourceEnv, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, projectSetupRule, publicNpmRegistry, registryDisplay, registryName, safeDependencyRelativePath, summarizeInstallError } from '../dependency-gate.mjs';
 
 describe('dependency diff', () => {
   it('reports new packages, version changes, and install scripts', () => {
@@ -125,5 +125,17 @@ describe('dependency source rules', () => {
     expect(dependencySnapshotsOnlyLockfilesChanged(before, after, new Set(['package-lock.json']))).toBe(true);
     expect(dependencySnapshotsOnlyLockfilesChanged(before, [{ path: 'package.json', sha: 'c' }], new Set(['package-lock.json']))).toBe(false);
     expect(expectedInstallLockfiles('go', 'apps/api', '/tmp/project')).toEqual(new Set(['apps/api/go.sum']));
+  });
+});
+
+describe('project setup door', () => {
+  it('offers JavaScript and Python, plus PHP, Elixir, and Dart when their lock is present', () => {
+    expect(projectSetupRule('npm')).toEqual({ folder: 'node_modules' });
+    expect(projectSetupRule('python').folder).toBe('.venv');
+    expect(projectSetupRule('composer').lockfile).toBe('composer.lock');
+    expect(projectSetupRule('hex').lockfile).toBe('mix.lock');
+    expect(projectSetupRule('pub').lockfile).toBe('pubspec.lock');
+    expect(projectSetupRule('cargo')).toBeNull();
+    expect(projectSetupRule('gradle')).toBeNull();
   });
 });

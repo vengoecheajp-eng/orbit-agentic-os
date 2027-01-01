@@ -33,7 +33,7 @@ import { createReviewPack } from './review-pack.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, evaluationVerdict, boardVerdict, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
-import { customIndexEcosystems, declaresDependencies, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, expectedInstallLockfiles, hasDependencyChanges, installStepSignature, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, publicNpmRegistry, registryDisplay, safeDependencyRelativePath, summarizeInstallError } from './dependency-gate.mjs';
+import { customIndexEcosystems, declaresDependencies, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, expectedInstallLockfiles, hasDependencyChanges, installStepSignature, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, projectSetupRule, publicNpmRegistry, registryDisplay, safeDependencyRelativePath, summarizeInstallError } from './dependency-gate.mjs';
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
@@ -1386,9 +1386,10 @@ function projectDependencySetupPlans(project) {
   assertDependencyTreeSafe(project.repoPath);
   const plans = [];
   for (const { directory, ecosystem } of detectProjects(project.repoPath)) {
-    if (!['npm', 'python'].includes(ecosystem)) continue;
-    const folder = ecosystem === 'npm' ? 'node_modules' : '.venv';
-    if (pathEntryExists(join(directory, folder)) || !gitIgnores(directory, folder)) continue;
+    const setup = projectSetupRule(ecosystem);
+    if (!setup || !ECOSYSTEMS[ecosystem]?.install) continue;
+    if (pathEntryExists(join(directory, setup.folder)) || !gitIgnores(directory, setup.folder)) continue;
+    if (setup.lockfile && !existsSync(join(directory, setup.lockfile))) continue;
     if (ecosystem === 'npm' && !declaresDependencies(readManifestText(readFileSync(join(directory, 'package.json'), 'utf8')))) continue;
     if (ecosystem === 'python') {
       const tool = ECOSYSTEMS.python.toolFor(directory);
@@ -1510,7 +1511,7 @@ async function reviewDependencyChanges(run, project, execution = null) {
       };
       run.status = 'awaiting_dependency_approval';
       run.gateStatus = 'dependency_approval';
-      run.gateMessage = 'This project declares packages that are not installed yet. Approve the isolated dependency setup before Orbit runs project code.';
+      run.gateMessage = 'Packages are listed but not installed yet. Nothing runs until you say yes.';
       run.finishedAt = new Date().toISOString();
       const saved = execution ? saveOwnedRun(run, execution.entry) : (saveRun(run), true);
       if (!saved) throw new ExecutionCancelledError();

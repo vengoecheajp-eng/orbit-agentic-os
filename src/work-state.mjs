@@ -37,6 +37,9 @@ export function plainProgress(run = {}) {
 }
 
 export function nextMove(run = {}) {
+  if (run.status === 'awaiting_dependency_approval' || run.gateStatus === 'dependency_approval') {
+    return { does: 'packages', en: 'Look at the packages', es: 'Mira los paquetes' };
+  }
   const moves = {
     answer: { does: 'answer', en: 'Answer the helper', es: 'Respóndele al ayudante' },
     look: { does: 'look', en: 'Look at what failed', es: 'Mira lo que no pasó' },
@@ -47,6 +50,12 @@ export function nextMove(run = {}) {
 }
 
 export function whoDecides(run = {}) {
+  if (run.status === 'awaiting_dependency_approval' || run.gateStatus === 'dependency_approval') {
+    return {
+      en: 'New packages are waiting. Nothing is installed until you say yes.',
+      es: 'Hay paquetes nuevos esperando. No se instala nada hasta que tú digas que sí.'
+    };
+  }
   const tone = plainProgress(run).tone;
   if (tone === 'accept') return {
     en: 'The tests said yes. Now you decide. If you like it, add it. If not, throw it away.',
