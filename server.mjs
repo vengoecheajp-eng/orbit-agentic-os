@@ -37,6 +37,7 @@ import { actionsLight, localWorkflowNames, publicChecks, safeActionsRef } from '
 import { gitConfigEntriesFromList, gitPolicyViolations, isAbsoluteSafePath, neutralizedFilterArgs } from './git-policy.mjs';
 import { sanitizeGeneratedSvg } from './svg-safety.mjs';
 import { escapeTwiml, validTwilioSignature } from './phone-guard.mjs';
+import { WHATSAPP_WEBHOOK_PATHS, allowedOrigins, configuredPublicOrigin, localAuthority, localPorts, publicRequestKind } from './front-door.mjs';
 
 const app = express();
 const ROOT = resolve('.');
@@ -1265,33 +1266,8 @@ function finalizeDiscardArtifacts(run) {
 }
 // The Vite proxy can preserve its incoming Host, so both configured local ports
 // are valid authorities. Forwarded headers never establish authority here.
-const LOCAL_PORTS = new Set([PORT, Number(process.env.ORBIT_DEV_PORT || 5173)]);
-const ALLOWED_ORIGINS = new Set([...LOCAL_PORTS].flatMap(port => ['localhost', '127.0.0.1', '[::1]'].map(host => new URL(`http://${host}:${port}`).origin)));
-const WHATSAPP_WEBHOOK_PATHS = ['/api/webhooks/whatsapp', '/api/webhooks/twilio-whatsapp'];
-function localAuthority(host) {
-  const matched = typeof host === 'string' && host.toLowerCase().match(/^(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?$/);
-  return Boolean(matched && LOCAL_PORTS.has(Number(matched[1] || 80)));
-}
-function configuredPublicOrigin() {
-  try {
-    const url = new URL(process.env.ORBIT_PUBLIC_URL || '');
-    return url.protocol === 'https:' && !url.username && !url.password ? url : null;
-  } catch { return null; }
-}
-function publicRequestKind(req) {
-  const read = req.method === 'GET' || req.method === 'HEAD';
-  if (req.method === 'POST' && WHATSAPP_WEBHOOK_PATHS.includes(req.path)) return { type: 'webhook' };
-  const api = req.path.match(/^\/api\/share\/([^/]+)(\/infra)?\/?$/);
-  const page = read && req.path.match(/^\/share\/([^/]+)\/?$/);
-  if ((api && ((!api[2] && read) || (api[2] && req.method === 'POST'))) || page) {
-    try { return { type: 'portal', projectId: decodeURIComponent((api || page)[1]) }; }
-    catch { return null; }
-  }
-  // Portal pages need the public build's assets; these paths never dispatch API
-  // handlers. The main control-plane document is not a public-host exception.
-  if (read && /^\/assets\/[a-zA-Z0-9_.-]+\.(?:js|css|svg|png|jpe?g|webp|woff2?)$/.test(req.path)) return { type: 'asset' };
-  return null;
-}
+const LOCAL_PORTS = localPorts(PORT, process.env.ORBIT_DEV_PORT || 5173);
+const ALLOWED_ORIGINS = allowedOrigins(LOCAL_PORTS);
 function authenticatedPublicRequest(req, policy) {
   const { publicOrigin, kind } = policy;
   if (!publicOrigin || !kind) return false;
@@ -1312,7 +1288,7 @@ function authenticatedPublicRequest(req, policy) {
 app.use((req, res, next) => {
   const hosts = req.rawHeaders.filter((_value, index) => index % 2 === 0 && req.rawHeaders[index].toLowerCase() === 'host');
   if (hosts.length !== 1 || !req.originalUrl.startsWith('/') || req.originalUrl.startsWith('//')) return res.status(403).json({ error: 'Request blocked by Orbit local host policy.' });
-  const local = localAuthority(req.headers.host);
+  const local = localAuthority(req.headers.host, LOCAL_PORTS);
   const publicOrigin = configuredPublicOrigin();
   const publicHost = Boolean(publicOrigin && req.headers.host?.toLowerCase() === publicOrigin.host.toLowerCase());
   const kind = publicRequestKind(req);
