@@ -75,6 +75,7 @@ import { DEPLOYMENT_TARGETS, deploymentTargetStatus, safeCloudflareProjectName, 
 import { sanitizeGeneratedSvg } from './svg-safety.mjs';
 import { validTwilioSignature } from './phone-guard.mjs';
 import { WHATSAPP_WEBHOOK_PATHS, allowedOrigins, configuredPublicOrigin, localAuthority, localPorts, publicRequestKind } from './front-door.mjs';
+import { runMetrics } from './run-metrics.mjs';
 import { createTextGeneration } from './text-generation.mjs';
 import { registerSkillRoutes } from './skill-routes.mjs';
 import { createTelegramBot } from './telegram-bot.mjs';
@@ -3818,6 +3819,12 @@ app.get('/api/runs', (req, res) => {
     return res.json(runs.map(run => Object.fromEntries(fields.filter(key => run[key] !== undefined).map(key => [key, run[key]]))));
   }
   res.json(runs.slice(0, 30));
+});
+app.get('/api/metrics/models', (_req, res) => {
+  const runs = readdirSync(RUNS_DIR).filter(file => file.endsWith('.json')).flatMap(file => {
+    try { return [JSON.parse(readFileSync(join(RUNS_DIR, file), 'utf8'))]; } catch { return []; }
+  });
+  res.json(runMetrics(runs));
 });
 app.post('/api/runs/clear-history', (_req, res) => {
   // This is deliberately limited to terminal records. Active work, questions,
