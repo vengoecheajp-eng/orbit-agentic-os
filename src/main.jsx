@@ -463,6 +463,36 @@ function BeginnerPath({ run }) {
   </div>;
 }
 
+function GithubLight({ projectId, head = '' }) {
+  const [report, setReport] = useState(null);
+  useEffect(() => {
+    if (!projectId) return undefined;
+    const controller = new AbortController();
+    const query = head ? `?ref=${encodeURIComponent(head)}` : '';
+    fetch(`/api/projects/${projectId}/actions${query}`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(body => body && setReport(body))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [projectId, head]);
+  if (!report) return null;
+  const lights = {
+    green: ['GitHub’s light is green. Its checks passed.', 'La luz de GitHub está verde. Sus pruebas pasaron.'],
+    red: ['GitHub’s light is red. Its checks failed.', 'La luz de GitHub está roja. Sus pruebas fallaron.'],
+    yellow: ['GitHub is still checking.', 'GitHub todavía está revisando.'],
+    none: ['GitHub has no checks for this yet.', 'GitHub todavía no tiene pruebas de esto.'],
+    offline: ['Orbit could not ask GitHub. The checks on this computer still count.', 'Orbit no pudo preguntarle a GitHub. Las pruebas de esta computadora siguen contando.']
+  };
+  const sentence = report.linked
+    ? localeText(...(lights[report.light] || lights.offline))
+    : localeText('This project is not connected to GitHub yet. Tests here still count.', 'Este proyecto todavía no está conectado a GitHub. Las pruebas de aquí siguen contando.');
+  return <section className="github-light" aria-label={localeText('GitHub light', 'Luz de GitHub')}>
+    <p className="eyebrow">GITHUB</p>
+    <p><span className={`github-dot ${report.linked ? report.light : 'none'}`}/>{sentence}</p>
+    {!!report.workflows?.length && <small>{report.workflows.join(' · ')}</small>}
+  </section>;
+}
+
 function workAction(run) {
   const state = workState(run);
   if (state === 'reply') return localeText('Reply', 'Responder');
@@ -2060,6 +2090,7 @@ function ProjectModal({ project, runs, providers, copy, onPreview, onLogo, onBra
             <article className="project-focus-card"><p className="eyebrow">{copy.nextStepRec}</p><h3>{nextTitle}</h3><p>{brief?.nextStep?.title === nextTitle ? brief.nextStep.explanation : localeText('This is the first unfinished task in the project plan.', 'Esta es la primera tarea pendiente del plan del proyecto.')}</p><button className="new-button" type="button" onClick={() => startTask(nextTitle, brief?.nextStep?.title === nextTitle ? brief.nextStep.prompt : `Work on this project task: ${nextTitle}. Inspect the existing implementation, make the required changes, and verify the result.`)}><Sparkles size={14}/>{copy.startStepBtn}</button></article>
             <article className="project-context-card"><p className="eyebrow">{copy.whereAreWe}</p><div><CheckCircle2 size={15}/><span><strong>{(project.tasks || []).filter(projectTaskDone).length}</strong>{localeText(' tasks complete', ' tareas completadas')}</span></div><div><Clock size={15}/><span><strong>{(project.tasks || []).filter(task => !projectTaskDone(task)).length}</strong>{localeText(' tasks pending', ' tareas pendientes')}</span></div><button className="brain-launch" type="button" onClick={() => onBrain(project)}><Brain size={15}/>{copy.brain}</button></article>
           </section>
+          <GithubLight projectId={project.id}/>
           <div className="project-primary-actions"><button className="new-button" type="button" onClick={() => setCustomTaskOpen(open => !open)}><Sparkles size={14}/>{localeText('Start a different agent task', 'Iniciar otra tarea con agente')}</button>{liveProjectRuns.length > 0 && <span className="project-live-count"><span className="pulse-dot"/>{liveProjectRuns.length} {localeText('agent(s) working', 'agente(s) trabajando')}</span>}</div>
           {customTaskOpen && <form className="project-custom-task" onSubmit={event => { event.preventDefault(); const prompt = customPrompt.trim(); if (prompt) startTask(prompt.slice(0, 52), prompt); }}><label>{localeText('What would you like the agent to do?', '¿Qué quieres que haga el agente?')}<textarea autoFocus value={customPrompt} onChange={event => setCustomPrompt(event.target.value)} placeholder={localeText('Describe a new outcome for this project…', 'Describe un nuevo resultado para este proyecto…')} rows={3}/></label><button className="new-button" disabled={!customPrompt.trim()} type="submit"><Send size={14}/>{localeText('Configure in Agent Console', 'Configurar en Consola de Agentes')}</button></form>}
           {liveProjectRuns.length > 0 && <section className="project-live-agents"><p className="eyebrow">{localeText('LIVE AGENTS', 'AGENTES EN VIVO')}</p>{liveProjectRuns.map(run => <button type="button" className="project-live-agent" key={run.id} onClick={() => onInspectRun(run)}><span className={`run-status ${run.status}`}/><span><strong>{providerName(run.provider)}</strong><small>{run.prompt}</small></span><Activity size={15}/></button>)}</section>}
@@ -5052,6 +5083,7 @@ function RunMonitor({ run, providers = [], onClose, onOpenRun = null, copy = dic
             </div>
           </div>
           <BeginnerPath run={run}/>
+          <GithubLight projectId={run.projectId} head={run.verification?.headCommit || ''}/>
           {run.pipeline && run.pipelineStages && (
             <div className="pipeline-monitor-banner">
               <div className="pipeline-monitor-title">

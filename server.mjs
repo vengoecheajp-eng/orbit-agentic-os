@@ -24,7 +24,7 @@ import { declaresDependencies, dependencyRequestHash, hasDependencyChanges } fro
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
-import { buildSourceGraph, isSourcePath, sourceImpact, sourceImpactNote } from './source-graph.mjs';
+import { actionsLight, publicChecks, safeActionsRef, workflowNames } from './github-actions.mjs';
 
 const app = express();
 const ROOT = resolve('.');
@@ -7285,6 +7285,35 @@ app.put('/api/projects/:id', (req, res) => {
   project.githubRepo = githubRepo;
   project.summary = String(req.body.summary || project.summary || '').trim(); writeProjects(projects);
   res.json(project);
+});
+function localWorkflowNames(repoPath) {
+  if (!repoPath) return [];
+  const directory = join(repoPath, '.github', 'workflows');
+  try {
+    const info = lstatSync(directory);
+    if (!info.isDirectory() || info.isSymbolicLink()) return [];
+    return workflowNames(readdirSync(directory));
+  } catch { return []; }
+}
+app.get('/api/projects/:id/actions', async (req, res) => {
+  const project = readProjects().find(item => item.id === req.params.id);
+  if (!project) return res.status(404).json({ error: 'Project not found.' });
+  const workflows = localWorkflowNames(project.repoPath);
+  if (!project.githubRepo) return res.json({ linked: false, workflows, light: 'none', checks: [] });
+  const [owner, repo] = project.githubRepo.split('/');
+  const requested = safeActionsRef(req.query.ref);
+  try {
+    let ref = requested;
+    if (!ref) {
+      const repository = await githubRequest(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
+      ref = safeActionsRef(repository.default_branch) || 'main';
+    }
+    const payload = await githubRequest(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(ref)}/check-runs?per_page=20`);
+    const checks = publicChecks(payload);
+    res.json({ linked: true, repo: project.githubRepo, ref, workflows, light: actionsLight(checks), checks });
+  } catch {
+    res.json({ linked: true, repo: project.githubRepo, workflows, light: 'offline', checks: [] });
+  }
 });
 app.get('/api/github/:projectId', async (req, res) => {
   const project = readProjects().find(item => item.id === req.params.projectId);
