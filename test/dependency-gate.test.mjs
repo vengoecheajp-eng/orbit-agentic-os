@@ -137,6 +137,10 @@ describe('project setup door', () => {
     expect(projectSetupRule('pub').lockfile).toBe('pubspec.lock');
     expect(projectSetupRule('cargo').lockfile).toBe('Cargo.lock');
     expect(projectSetupRule('go').fetchesOnly).toBe(true);
+    expect(projectSetupRule('ruby').runsCode).toBe(true);
+    expect(projectSetupRule('nuget').lockfile).toBe('packages.lock.json');
+    expect(projectSetupRule('swift').lockfile).toBe('Package.resolved');
+    expect(projectSetupRule('maven')).toBeNull();
     expect(projectSetupRule('gradle')).toBeNull();
     const key = setupMemoryKey('cargo', '.', 'lock-v1');
     expect(rememberedSetup({}, key)).toBe(false);

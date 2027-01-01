@@ -1430,9 +1430,10 @@ function projectDependencySetupPlans(project) {
     const enabledCommand = enabledSteps.map(stepLabel).join(' && ');
     const restrictedCommand = restrictedSteps.map(stepLabel).join(' && ');
     const fetchesOnly = setup.fetchesOnly === true;
-    const scriptsCanBeDisabled = fetchesOnly || !ECOSYSTEMS[ecosystem].scriptWarning || installStepSignature(enabledSteps) !== installStepSignature(restrictedSteps);
-    const scriptsDisabled = fetchesOnly || !ECOSYSTEMS[ecosystem].scriptWarning || scriptsCanBeDisabled;
-    const requiresScriptsConsent = !fetchesOnly && Boolean(ECOSYSTEMS[ecosystem].scriptWarning) && !scriptsCanBeDisabled;
+    const runsCode = setup.runsCode === true;
+    const scriptsCanBeDisabled = !runsCode && (fetchesOnly || !ECOSYSTEMS[ecosystem].scriptWarning || installStepSignature(enabledSteps) !== installStepSignature(restrictedSteps));
+    const scriptsDisabled = !runsCode && (fetchesOnly || !ECOSYSTEMS[ecosystem].scriptWarning || scriptsCanBeDisabled);
+    const requiresScriptsConsent = runsCode || (!fetchesOnly && Boolean(ECOSYSTEMS[ecosystem].scriptWarning) && !scriptsCanBeDisabled);
     const sourceReview = dependencySourceReview(project.repoPath, [{ ecosystem, directory: relative(project.repoPath, directory) || '.' }]);
     const manualRegistry = sourceReview.customIndexes.includes(ecosystem);
     plans.push({
@@ -1451,7 +1452,7 @@ function projectDependencySetupPlans(project) {
   return plans;
 }
 
-async function ensureProjectDependencies(project, plans, execution = null, { allowScripts = false, approvedHash = null } = {}) {
+async function ensureProjectDependencies(project, plans, execution = null, { allowScripts = false, allowPackageCode = false, approvedHash = null } = {}) {
   const results = [];
   let setupBaselineInputs = [];
   if (approvedHash) {
@@ -1466,7 +1467,7 @@ async function ensureProjectDependencies(project, plans, execution = null, { all
       results.push({ ok: false, ecosystem: plan.ecosystem, directory: plan.directory, label: plan.command, output: 'Orbit will not automatically use a custom or credential-bearing package registry. Install these dependencies manually in the project, then retry.' });
       continue;
     }
-    if (plan.requiresScriptsConsent && !allowScripts) {
+    if (plan.requiresScriptsConsent && !allowScripts && !allowPackageCode) {
       results.push({ ok: false, ecosystem: plan.ecosystem, directory: plan.directory, label: plan.command, output: 'This package manager cannot reliably disable package install code. Approve the separately warned “allow package scripts” option, or install the dependencies manually.' });
       continue;
     }
@@ -1476,7 +1477,8 @@ async function ensureProjectDependencies(project, plans, execution = null, { all
       results.push({ ok: false, ecosystem: plan.ecosystem, directory: plan.directory, label: 'dependency setup integrity check', changed: true, currentHash: latest.hash, currentInputs: latest.inputs, output: 'Dependency manifests, lockfiles, configuration, package manager, or commands changed immediately before installation. Review the updated setup.' });
       break;
     }
-    const steps = lockInstallStepsToReviewedSources(plan.ecosystem, ECOSYSTEMS[plan.ecosystem].install(directory, 'frozen', { ignoreScripts: !allowScripts, dependencies: plan.ecosystem === 'python' ? pyprojectDependencies(directory) : [] }), join(EXECUTION_HOME, 'composer'));
+    const ignoreScripts = plan.requiresScriptsConsent ? false : !allowScripts;
+    const steps = lockInstallStepsToReviewedSources(plan.ecosystem, ECOSYSTEMS[plan.ecosystem].install(directory, 'frozen', { ignoreScripts, dependencies: plan.ecosystem === 'python' ? pyprojectDependencies(directory) : [] }), join(EXECUTION_HOME, 'composer'));
     const result = await runInstallSteps(directory, steps, execution, approvedHash ? {
       beforeStep: () => {
         const current = dependencySetupRequest(project, plans);
@@ -1557,7 +1559,7 @@ async function reviewDependencyChanges(run, project, execution = null) {
       return 'paused';
     }
     if (approval.installed) return 'continue';
-    const setups = await ensureProjectDependencies(project, plans, execution, { allowScripts: approval.allowScripts === true, approvedHash: approval.hash });
+    const setups = await ensureProjectDependencies(project, plans, execution, { allowScripts: approval.allowScripts === true, allowPackageCode: approval.allowPackageCode === true, approvedHash: approval.hash });
     if (setups.length) {
       run.dependencySetup = setups.map(setup => ({ ok: setup.ok, ecosystem: setup.ecosystem, command: setup.label, directory: setup.directory, output: setup.ok ? undefined : summarizeInstallError(setup.output) }));
       appendFileSync(join(RUNS_DIR, `${run.id}.log`), `\nORBIT_DEPENDENCY_SETUP:\n${setups.map(setup => `${setup.directory}: ${setup.label} → ${setup.ok ? 'installed' : setup.output}`).join('\n')}\n`);
@@ -4152,7 +4154,7 @@ app.post('/api/projects/:id/dependencies/prepare', async (req, res) => {
   if (!plans.length) return res.json({ ok: true, message: 'Project dependencies are already available.', results: [] });
   const setupRequest = dependencySetupRequest(project, plans);
   if (req.body?.hash !== setupRequest.hash) return res.status(409).json({ error: 'The dependency setup changed. Review the current commands and files before approving.', setupHash: setupRequest.hash, setupPlans: plans, setupInputs: setupRequest.inputs });
-  const results = await ensureProjectDependencies(project, plans, null, { allowScripts: req.body?.allowScripts === true, approvedHash: setupRequest.hash });
+  const results = await ensureProjectDependencies(project, plans, null, { allowScripts: req.body?.allowScripts === true, allowPackageCode: req.body?.allowPackageCode === true, approvedHash: setupRequest.hash });
   const failed = results.filter(item => !item.ok);
   if (failed.length) {
     const changed = failed.find(item => item.changed);
@@ -4161,7 +4163,9 @@ app.post('/api/projects/:id/dependencies/prepare', async (req, res) => {
   }
   res.json({
     ok: true,
-    message: req.body?.allowScripts === true
+    message: req.body?.allowPackageCode === true
+      ? 'Approved dependencies were installed. This install can run package code.'
+      : req.body?.allowScripts === true
       ? 'Approved dependencies were installed with package scripts explicitly enabled.'
       : 'Approved dependencies were installed with package scripts disabled.',
     results
@@ -5611,7 +5615,7 @@ function pendingDependencyRun(req, res) {
   return { run, project };
 }
 // Shared by the Inbox and Telegram so both follow exactly the same rules.
-function approveDependencyRequest(run, project, { hash, allowScripts = false, via = 'orbit' }) {
+function approveDependencyRequest(run, project, { hash, allowScripts = false, allowPackageCode = false, via = 'orbit' }) {
   if (hash !== run.dependencyRequest.hash) return { status: 409, error: 'The requested dependencies changed. Review the current list before approving.' };
   try {
     let currentHash;
@@ -5631,10 +5635,10 @@ function approveDependencyRequest(run, project, { hash, allowScripts = false, vi
   }
   const requiresScriptsConsent = (run.dependencyRequest.setupPlans || []).some(plan => plan.requiresScriptsConsent)
     || (run.dependencyRequest.manifests || []).some(manifest => manifest.requiresScriptsConsent);
-  if (requiresScriptsConsent && !allowScripts) {
+  if (requiresScriptsConsent && !allowScripts && !allowPackageCode) {
     return { status: 422, error: 'This package manager cannot reliably disable package install code. Explicitly enable the separately warned package-scripts option, or install the dependencies manually.' };
   }
-  run.dependencyApproval = { hash: run.dependencyRequest.hash, approvedAt: new Date().toISOString(), changes: dependencyChangeSummary(run.dependencyRequest), ignoreScripts: !allowScripts, allowScripts: Boolean(allowScripts), via };
+  run.dependencyApproval = { hash: run.dependencyRequest.hash, approvedAt: new Date().toISOString(), changes: dependencyChangeSummary(run.dependencyRequest), ignoreScripts: !allowScripts, allowScripts: Boolean(allowScripts), allowPackageCode: Boolean(allowPackageCode), via };
   run.status = 'running';
   run.gateStatus = 'verifying';
   run.gateMessage = 'Installing the approved dependencies…';
@@ -5665,7 +5669,7 @@ function rejectDependencyRequest(run, project, note = '') {
 app.post('/api/runs/:id/dependencies/approve', (req, res) => {
   const pending = pendingDependencyRun(req, res);
   if (!pending) return;
-  const result = approveDependencyRequest(pending.run, pending.project, { hash: req.body?.hash, allowScripts: req.body?.allowScripts === true });
+  const result = approveDependencyRequest(pending.run, pending.project, { hash: req.body?.hash, allowScripts: req.body?.allowScripts === true, allowPackageCode: req.body?.allowPackageCode === true });
   if (result.error) return res.status(result.status).json({ error: result.error });
   res.status(result.status).json({ ok: true, message: result.message });
 });

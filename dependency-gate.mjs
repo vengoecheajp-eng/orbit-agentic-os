@@ -90,7 +90,12 @@ const PROJECT_SETUP_RULES = Object.freeze({
   // These download into a shared cache, not a project folder. The install
   // command only fetches. It does not build the packages.
   cargo: { memory: true, fetchesOnly: true, lockfile: 'Cargo.lock' },
-  go: { memory: true, fetchesOnly: true, lockfile: 'go.sum' }
+  go: { memory: true, fetchesOnly: true, lockfile: 'go.sum' },
+  // These can run package code while installing. Orbit asks once and remembers
+  // the yes. There is no silent safe install for them.
+  ruby: { memory: true, runsCode: true, lockfile: 'Gemfile.lock' },
+  nuget: { memory: true, runsCode: true, lockfile: 'packages.lock.json' },
+  swift: { memory: true, runsCode: true, lockfile: 'Package.resolved' }
 });
 
 export function projectSetupRule(ecosystem) {
