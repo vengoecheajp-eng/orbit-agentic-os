@@ -48,6 +48,9 @@ import { createProjectBrain } from './project-brain.mjs';
 import { RECOMMENDED_SKILL_SOURCES, createAgencyShelf } from './agency-shelf.mjs';
 import { createSkillDrawer } from './skill-drawer.mjs';
 import { createReviewLetter } from './review-letter.mjs';
+import { SKILL_BINARY_EXTENSIONS, SKILL_BUNDLE_EXTENSIONS, SKILL_TEXT_EXTENSIONS, loadLocalSkillBundle } from './local-skill-folder.mjs';
+import { createMemoryPage } from './memory-page.mjs';
+import { createGateCard } from './gate-card.mjs';
 import { sanitizeGeneratedSvg } from './svg-safety.mjs';
 import { escapeTwiml, validTwilioSignature } from './phone-guard.mjs';
 import { WHATSAPP_WEBHOOK_PATHS, allowedOrigins, configuredPublicOrigin, localAuthority, localPorts, publicRequestKind } from './front-door.mjs';
@@ -2261,12 +2264,6 @@ async function discoverGithubSkills(value) {
   if (!candidates.length) throw new Error('No SKILL.md or skill JSON file was found in this repository.');
   return { repository: `${repository.owner}/${repository.repo}`, branch, candidates };
 }
-const SKILL_TEXT_EXTENSIONS = new Set([
-  '.md', '.mdx', '.txt', '.json', '.yaml', '.yml', '.toml', '.csv', '.xml', '.svg',
-  '.sh', '.bash', '.zsh', '.py', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.css', '.html'
-]);
-const SKILL_BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf', '.docx', '.pptx', '.xlsx']);
-const SKILL_BUNDLE_EXTENSIONS = new Set([...SKILL_TEXT_EXTENSIONS, ...SKILL_BINARY_EXTENSIONS]);
 const MAX_STORED_SKILL_BYTES = 2 * 1024 * 1024;
 async function githubBundleDirectory({ owner, repo, branch, directory }) {
   const files = [];
@@ -2329,41 +2326,6 @@ async function loadGithubSkillBundle(url) {
   }
   const main = files.find(file => file.path === location.path);
   return { content: main?.content || '', files, bundled: files.length > 1 };
-}
-function loadLocalSkillBundle(mainFile) {
-  const root = realpathSync(dirname(mainFile));
-  const main = realpathSync(mainFile);
-  const candidates = [];
-  const visit = (directory, depth = 0) => {
-    if (depth > 8 || candidates.length >= MAX_SKILL_BUNDLE_FILES) return;
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if (candidates.length >= MAX_SKILL_BUNDLE_FILES) break;
-      if (entry.isSymbolicLink()) continue;
-      const location = join(directory, entry.name);
-      if (entry.isDirectory()) visit(location, depth + 1);
-      else if (entry.isFile() && SKILL_BUNDLE_EXTENSIONS.has(fileExtension(entry.name))) candidates.push(realpathSync(location));
-    }
-  };
-  visit(root);
-  if (!candidates.includes(main)) candidates.unshift(main);
-  const ordered = candidates.sort((a, b) => Number(a !== main) - Number(b !== main) || a.localeCompare(b));
-  let totalBytes = 0;
-  const files = [];
-  for (const file of ordered) {
-    if (!file.startsWith(`${root}/`) && file !== main) continue;
-    const bytes = readFileSync(file);
-    totalBytes += bytes.length;
-    if (totalBytes > MAX_SKILL_BUNDLE_BYTES) throw new Error('This local skill package is too large to inspect safely. Reduce it below 500 KB.');
-    const binary = SKILL_BINARY_EXTENSIONS.has(fileExtension(file));
-    files.push({
-      path: relative(root, file).replaceAll('\\', '/') || 'SKILL.md',
-      content: bytes.toString(binary ? 'base64' : 'utf8'),
-      ...(binary ? { encoding: 'base64', byteSize: bytes.length } : {}),
-      contentHash: createHash('sha256').update(bytes).digest('hex'),
-      main: file === main
-    });
-  }
-  return { content: readFileSync(main, 'utf8'), files, bundled: files.length > 1 };
 }
 const {
   inspectedSkillRecord,
@@ -2824,48 +2786,7 @@ function markMergeRecoveryRequired(run, message, details = {}) {
 }
 
 const MAX_PROJECT_MEMORY_BYTES = 1024 * 1024;
-function unsafeProjectMemory(message) {
-  const error = new Error(`Unsafe Project Brain storage: ${message}`);
-  error.code = 'ORBIT_UNSAFE_PROJECT_MEMORY';
-  return error;
-}
-function getProjectMemoryPath(project) {
-  if (project.repoPath && existsSync(project.repoPath)) {
-    const repository = realpathSync(project.repoPath);
-    const repositoryStat = lstatSync(repository);
-    if (!repositoryStat.isDirectory()) throw unsafeProjectMemory('the connected repository is not a directory.');
-    const file = resolve(repository, 'PROJECT_MEMORY.md');
-    if (dirname(file) !== repository) throw unsafeProjectMemory('the memory file escaped the repository.');
-    return file;
-  }
-  const id = String(project.id || '');
-  if (!/^[a-zA-Z0-9_-]{1,120}$/.test(id)) throw unsafeProjectMemory('the project ID is not safe for local storage.');
-  const boundary = realpathSync(MEMORY_DIR);
-  const file = resolve(boundary, `${id}.md`);
-  if (dirname(file) !== boundary) throw unsafeProjectMemory('the memory file escaped Orbit storage.');
-  return file;
-}
-
-function readProjectMemoryFile(filePath) {
-  let descriptor;
-  try {
-    const before = lstatSync(filePath);
-    if (!before.isFile()) throw unsafeProjectMemory('PROJECT_MEMORY.md is a symlink or non-regular file.');
-    descriptor = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
-    const stat = fstatSync(descriptor);
-    if (!stat.isFile() || !sameSkillFileIdentity(stat, skillFileIdentity(before))) throw unsafeProjectMemory('PROJECT_MEMORY.md changed or is not a regular file.');
-    if (Number(stat.size) > MAX_PROJECT_MEMORY_BYTES) throw unsafeProjectMemory('PROJECT_MEMORY.md exceeds the 1 MB safety limit.');
-    const bytes = readFileSync(descriptor);
-    if (bytes.length > MAX_PROJECT_MEMORY_BYTES) throw unsafeProjectMemory('PROJECT_MEMORY.md exceeds the 1 MB safety limit.');
-    return { content: bytes.toString('utf8'), identity: skillFileIdentity(stat), path: filePath };
-  } catch (error) {
-    if (error.code === 'ELOOP') throw unsafeProjectMemory('PROJECT_MEMORY.md must not be a symbolic link.');
-    throw error;
-  } finally {
-    if (descriptor !== undefined) closeSync(descriptor);
-  }
-}
-
+const { getProjectMemoryPath, readProjectMemoryFile, unsafeProjectMemory } = createMemoryPage({ memoryDirectory: MEMORY_DIR, maxBytes: MAX_PROJECT_MEMORY_BYTES, skillFileIdentity, sameSkillFileIdentity });
 function readProjectMemoryRecord(project) {
   const filePath = getProjectMemoryPath(project);
   try { return readProjectMemoryFile(filePath); }
@@ -3048,33 +2969,7 @@ async function runProjectChecks(run, project, gateLinks, execution = null) {
   }
   return results;
 }
-function verificationExcludedPaths(run) {
-  return [...new Set([...(run.orbitInstallDirs || []), ...(run.gateArtifacts || [])].map(path => String(path || '')).filter(Boolean))];
-}
-function completionGatePolicy(run) {
-  return {
-    build: run.gateChecks?.build || 'skipped',
-    tests: run.gateChecks?.tests || 'skipped',
-    visualQA: run.gateChecks?.visualQA || 'none',
-    commands: (run.gateChecks?.checks || []).map(check => ({ directory: check.directory, kind: check.kind, command: check.command, status: check.status })),
-    dependencyApprovalHash: run.dependencyApproval?.hash || null
-  };
-}
-function recordPipelineGateOutcome(run, outcome) {
-  if (!run.pipeline || outcome.state === 'repairing' || outcome.state === 'cancelled') return;
-  const audit = run.pipelineStages?.find(stage => stage.id === 'audit');
-  if (audit) {
-    audit.status = outcome.state === 'awaiting_approval' ? 'paused' : outcome.state === 'failed' ? 'failed' : 'completed';
-    audit.gateStatus = run.gateStatus;
-    audit.gateMessage = run.gateMessage;
-    if (audit.status === 'completed' || audit.status === 'failed') audit.finishedAt = new Date().toISOString();
-  }
-  if (outcome.state === 'ready' || outcome.state === 'failed') {
-    run.result = `Pipeline completed: ${run.changedFiles?.length || 0} file${run.changedFiles?.length === 1 ? '' : 's'} changed; Completion Gate ${outcome.state === 'ready' ? 'verified the result' : 'requires attention'}.`;
-    run.finishedAt = new Date().toISOString();
-  }
-  saveRun(run);
-}
+const { completionGatePolicy, recordPipelineGateOutcome, verificationExcludedPaths } = createGateCard({ saveRun });
 async function runCompletionGate(run, project, onComplete = null) {
   const gateLinks = [];
   const controller = new AbortController();
