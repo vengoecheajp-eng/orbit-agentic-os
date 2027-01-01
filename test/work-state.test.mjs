@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { workState, sortWork, recentProjects, filterWork, workTitle, runTime, plainProgress, nextMove, whoDecides } from '../src/work-state.mjs';
+import { workState, sortWork, recentProjects, filterWork, workTitle, runTime, plainProgress, nextMove, whoDecides, packageDoorSentence } from '../src/work-state.mjs';
 
 describe('work-first presentation', () => {
   it('separates waiting, running, unverified review and verified review', () => {
@@ -44,5 +44,9 @@ describe('work-first presentation', () => {
     expect(whoDecides({ status: 'awaiting_dependency_approval' }).es).toContain('digas que sí');
     expect(whoDecides({ status: 'awaiting_review', gateStatus: 'verified_ready' }).es).toContain('tú decides');
     expect(whoDecides({ status: 'failed' }).es).toContain('dijeron que no');
+  });
+  it('says in plain words if packages only download or can run code', () => {
+    expect(packageDoorSentence([{ requiresScriptsConsent: false }]).es).toMatch(/solo se descargan/);
+    expect(packageDoorSentence([{ requiresScriptsConsent: true }]).es).toMatch(/correr código/);
   });
 });

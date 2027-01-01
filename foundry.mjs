@@ -186,3 +186,49 @@ export const STARTER_GITIGNORE = [
   '# Dependencies and environments', 'node_modules/', '.venv/', 'venv/', 'vendor/', '__pycache__/', '',
   '# Build output', 'dist/', 'build/', 'target/', '.next/', '', '# Local secrets', '.env', '.env.*', '!.env.example', '', '# OS and editor files', '.DS_Store', '.idea/', '.vscode/', ''
 ].join('\n');
+
+export function localFolderNameError(name) {
+  const clean = String(name || '').trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(clean)) return 'Use a folder name with letters, numbers, dots, dashes, or underscores.';
+  return '';
+}
+
+// Makes the first folder and the first commit for a new idea.
+// The home check stays with the caller so this file does not know the computer.
+export function createLocalRepoFactory({ browseRoot, readProfile, fs, path, spawnSync }) {
+  function commitInitial(directory) {
+    const identity = spawnSync('git', ['-C', directory, 'config', 'user.email'], { encoding: 'utf8' }).stdout.trim();
+    const profile = readProfile();
+    const author = identity ? [] : ['-c', `user.name=${String(profile?.name || 'Orbit').slice(0, 80)}`, '-c', 'user.email=orbit@localhost.invalid'];
+    const add = spawnSync('git', ['-C', directory, 'add', '-A'], { encoding: 'utf8' });
+    const commit = spawnSync('git', ['-C', directory, ...author, 'commit', '-q', '-m', 'Start project from Orbit Idea Foundry'], { encoding: 'utf8' });
+    if (add.status !== 0 || commit.status !== 0) throw new Error((commit.stderr || add.stderr || 'Could not create the first commit.').trim());
+  }
+  function createLocalRepository(parentPath, folderName, blueprint) {
+    let parent;
+    try { parent = fs.realpathSync(String(parentPath || '')); } catch { throw new Error('Choose an existing parent folder.'); }
+    if (parent !== browseRoot && !parent.startsWith(`${browseRoot}/`)) throw new Error('Create projects inside your home folder.');
+    if (!fs.statSync(parent).isDirectory()) throw new Error('The parent path is not a folder.');
+    const name = String(folderName || '').trim();
+    const nameError = localFolderNameError(name);
+    if (nameError) throw new Error(nameError);
+    const directory = path.join(parent, name);
+    if (fs.existsSync(directory) && fs.readdirSync(directory).length) throw new Error(`${directory} already exists and is not empty.`);
+    fs.mkdirSync(path.join(directory, 'docs'), { recursive: true });
+    try {
+      const init = spawnSync('git', ['-C', directory, 'init', '-q'], { encoding: 'utf8' });
+      if (init.status !== 0) throw new Error(init.stderr || 'git init failed.');
+      spawnSync('git', ['-C', directory, 'symbolic-ref', 'HEAD', 'refs/heads/main'], { encoding: 'utf8' });
+      fs.writeFileSync(path.join(directory, 'README.md'), readmeMarkdown(blueprint));
+      fs.writeFileSync(path.join(directory, 'docs', 'PRODUCT_BRIEF.md'), blueprintMarkdown(blueprint));
+      fs.writeFileSync(path.join(directory, '.gitignore'), STARTER_GITIGNORE);
+      commitInitial(directory);
+    } catch (error) {
+      fs.rmSync(directory, { recursive: true, force: true });
+      throw error;
+    }
+    return directory;
+  }
+  return { createLocalRepository };
+}
+

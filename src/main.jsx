@@ -13,7 +13,7 @@ import './styles.css';
 import { modelAdvice } from '../model-policy.mjs';
 import { grokSeat } from '../helper-seat.mjs';
 import { OPEN_MODELS } from '../open-models.mjs';
-import { workState, needsDecision, isWorking, workTitle, runTime, sortWork, recentProjects, filterWork, plainProgress, nextMove, whoDecides } from './work-state.mjs';
+import { workState, needsDecision, isWorking, workTitle, runTime, sortWork, recentProjects, filterWork, plainProgress, nextMove, whoDecides, packageDoorSentence } from './work-state.mjs';
 import { computerName, openedPlace } from '../desk-shell.mjs';
 import { costStory, plainRoute } from '../run-ledger.mjs';
 import { dictionaries, uiCopy, conciergeCopy } from './copy.jsx';
@@ -1000,12 +1000,13 @@ function DependencyReview({ item, onDecided }) {
       <p>{plans.length && !manifests.length
         ? localeText('This project needs packages that are not installed yet. Nothing is installed until you say yes.', 'Este proyecto necesita paquetes que todavía no están. No se instala nada hasta que tú digas que sí.')
         : localeText('The agent changed what this project installs, but nothing has been installed. Approve to install it in the isolated worktree and run the checks, or reject to have the agent continue without it.', 'El agente cambió lo que instala este proyecto, pero no se ha instalado nada. Apruébalo para instalarlo en el worktree aislado y ejecutar las verificaciones, o recházalo para que el agente continúe sin ello.')}</p>
+      {plans.length > 0 && <p className="dependency-note">{localeText(packageDoorSentence(plans).en, packageDoorSentence(plans).es)}</p>}
       {request.installError && <div className="dependency-install-error" role="alert"><strong>{localeText('Install failed', 'La instalación falló')}</strong> <code>{request.installError.command}</code><p>{request.installError.summary}</p><p>{localeText('Reject to have the agent continue without these packages, or approve again to retry.', 'Recházalos para que el agente continúe sin estos paquetes, o apruébalos de nuevo para reintentar.')}</p></div>}
       {request.previouslyRejected && <p className="dependency-note danger">{localeText('You rejected this same list before. The agent asked for it again.', 'Ya rechazaste esta misma lista. El agente la volvió a pedir.')}</p>}
     </div>
     {plans.length > 0 && <ul className="dependency-review">
       {plans.map(plan => <li key={`${plan.ecosystem}-${plan.directory}`} className="dependency-entry">
-        <div className="dependency-entry-head"><strong>{{ npm: 'JavaScript', python: 'Python', composer: 'PHP', hex: 'Elixir', pub: 'Dart', cargo: 'Rust', go: 'Go', ruby: 'Ruby', nuget: '.NET', maven: 'Java', gradle: 'Gradle', swift: 'Swift' }[plan.ecosystem] || plan.ecosystem}</strong><code>{plan.command}</code><span className="dependency-section">{plan.directory}</span></div>
+        <div className="dependency-entry-head"><strong>{{ npm: 'JavaScript', python: 'Python', composer: 'PHP', hex: 'Elixir', pub: 'Dart', cargo: 'Rust', go: 'Go', ruby: 'Ruby', nuget: '.NET', maven: 'Java', gradle: 'Gradle', swift: 'Swift' }[plan.ecosystem] || plan.ecosystem}</strong><code>{plan.command}</code><span className="dependency-section">{plan.directory}</span><span className={`dependency-note ${plan.requiresScriptsConsent ? 'danger' : 'muted'}`}>{plan.requiresScriptsConsent ? localeText('can run code', 'puede correr código') : localeText('download only', 'solo descarga')}</span></div>
         {plan.manualRegistry && <p className="dependency-note danger">{localeText('This list points to a private store. Orbit will not install it. Do it by hand.', 'Esta lista apunta a una tienda privada. Orbit no la instala. Hazlo a mano.')}</p>}
         {plan.requiresScriptsConsent && <p className="dependency-note danger">{localeText('Installing this can run code from the packages. There is no silent safe button.', 'Al instalar, estos paquetes pueden correr código. No hay un botón seguro que lo haga en silencio.')}</p>}
       </li>)}

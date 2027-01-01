@@ -32,7 +32,7 @@ import { isDirectReviewProvider, reviewMode } from './review-choice.mjs';
 import { createReviewPack } from './review-pack.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, evaluationVerdict, boardVerdict, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
-import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
+import { blueprintPrompt, blueprintTasks, createLocalRepoFactory, normalizeBlueprint, parseModelJson, slugify, templateBlueprint } from './foundry.mjs';
 import { customIndexEcosystems, declaresDependencies, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, expectedInstallLockfiles, hasDependencyChanges, installStepSignature, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, projectSetupRule, publicNpmRegistry, registryDisplay, rememberSetup, rememberedSetup, safeDependencyRelativePath, setupLockNames, setupMemoryKey, summarizeInstallError } from './dependency-gate.mjs';
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
@@ -6573,38 +6573,13 @@ app.post('/api/foundry/forge', async (req, res) => {
 
 // Creates the project and, if asked, a new local Git repository holding the
 // brief, so agents can start on the first task immediately.
-function commitInitial(directory) {
-  const identity = spawnSync('git', ['-C', directory, 'config', 'user.email'], { encoding: 'utf8' }).stdout.trim();
-  const profile = readProfile();
-  const author = identity ? [] : ['-c', `user.name=${String(profile?.name || 'Orbit').slice(0, 80)}`, '-c', 'user.email=orbit@localhost.invalid'];
-  const add = spawnSync('git', ['-C', directory, 'add', '-A'], { encoding: 'utf8' });
-  const commit = spawnSync('git', ['-C', directory, ...author, 'commit', '-q', '-m', 'Start project from Orbit Idea Foundry'], { encoding: 'utf8' });
-  if (add.status !== 0 || commit.status !== 0) throw new Error((commit.stderr || add.stderr || 'Could not create the first commit.').trim());
-}
-function createLocalRepository(parentPath, folderName, blueprint) {
-  let parent;
-  try { parent = realpathSync(String(parentPath || '')); } catch { throw new Error('Choose an existing parent folder.'); }
-  if (parent !== BROWSE_ROOT && !parent.startsWith(`${BROWSE_ROOT}/`)) throw new Error('Create projects inside your home folder.');
-  if (!statSync(parent).isDirectory()) throw new Error('The parent path is not a folder.');
-  const name = String(folderName || '').trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error('Use a folder name with letters, numbers, dots, dashes, or underscores.');
-  const directory = join(parent, name);
-  if (existsSync(directory) && readdirSync(directory).length) throw new Error(`${directory} already exists and is not empty.`);
-  mkdirSync(join(directory, 'docs'), { recursive: true });
-  try {
-    const init = spawnSync('git', ['-C', directory, 'init', '-q'], { encoding: 'utf8' });
-    if (init.status !== 0) throw new Error(init.stderr || 'git init failed.');
-    spawnSync('git', ['-C', directory, 'symbolic-ref', 'HEAD', 'refs/heads/main'], { encoding: 'utf8' });
-    writeFileSync(join(directory, 'README.md'), readmeMarkdown(blueprint));
-    writeFileSync(join(directory, 'docs', 'PRODUCT_BRIEF.md'), blueprintMarkdown(blueprint));
-    writeFileSync(join(directory, '.gitignore'), STARTER_GITIGNORE);
-    commitInitial(directory);
-  } catch (error) {
-    rmSync(directory, { recursive: true, force: true });
-    throw error;
-  }
-  return directory;
-}
+const { createLocalRepository } = createLocalRepoFactory({
+  browseRoot: BROWSE_ROOT,
+  readProfile,
+  fs: { realpathSync, statSync, existsSync, readdirSync, mkdirSync, writeFileSync, rmSync },
+  path: { join },
+  spawnSync
+});
 app.post('/api/foundry/launch', (req, res) => {
   const language = req.body?.blueprint?.language === 'es' ? 'es' : 'en';
   let blueprint;
