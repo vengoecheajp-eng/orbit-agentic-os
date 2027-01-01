@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { boardVerdict, evaluationSummary, evaluationVerdict, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility } from '../project-intelligence.mjs';
+import { grokSeat } from '../helper-seat.mjs';
 
 describe('project intelligence', () => {
   it('reports runtime configuration without reading instructions or MCP secrets', () => {
@@ -46,11 +47,14 @@ describe('project intelligence', () => {
 
   it('says which helper to keep when the tests pick one', () => {
     const verdict = evaluationVerdict([
-      { provider: 'xai', model: 'grok-4', status: 'awaiting_review', gateStatus: 'verified_ready' },
+      { provider: 'xai', model: 'grok-4', id: 'run-grok', status: 'awaiting_review', gateStatus: 'verified_ready' },
       { provider: 'claude', model: 'sonnet', status: 'failed', gateStatus: 'needs_attention' }
     ]);
     expect(verdict.es).toBe('Grok (grok-4) pasó las pruebas. Los demás no. Ese es el que te conviene.');
+    expect(verdict.winnerId).toBe('run-grok');
     expect(evaluationVerdict([{ provider: 'local', status: 'running' }]).es).toContain('Todavía');
+    expect(grokSeat([{ id: 'xai', available: false }]).es).toContain('apagado');
+    expect(grokSeat([{ id: 'xai', available: true }]).ready).toBe(true);
     expect(boardVerdict([
       { provider: 'xai', model: 'grok-4', passRate: 80, judged: 5 },
       { provider: 'claude', model: 'sonnet', passRate: 40, judged: 5 }

@@ -177,6 +177,7 @@ export function evaluationVerdict(runs) {
   if (passed.length === 1) {
     const rest = items.length > 1 ? { en: ' The rest did not.', es: ' Los demás no.' } : { en: '', es: '' };
     return {
+      winnerId: passed[0].id || null,
       en: `${helperName(passed[0])} passed the tests.${rest.en} That is the one to keep.`,
       es: `${helperName(passed[0])} pasó las pruebas.${rest.es} Ese es el que te conviene.`
     };
