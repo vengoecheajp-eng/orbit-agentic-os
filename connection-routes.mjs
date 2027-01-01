@@ -11,7 +11,7 @@ import { generateFallbackConciergeReply } from './concierge-card.mjs';
 import { commandExists, isGitRepo } from './tool-check.mjs';
 import { escapeTwiml, validTwilioSignature } from './phone-guard.mjs';
 
-export function registerConnectionRoutes({ CLAUDE, CODEX, LOCAL_BASE_URL, PROVIDER_SETTINGS_FILE, TELEGRAM_STATE_FILE, VISION_MODEL, VOICE_PYTHON, app, chooseProvider, clearLocalSecret, cloudPlanConfig, launchProviderRun, localModels, mediaInstallation, mediaModesConfig, providerRunModel, providers, readProjects, readProviderSettings, resolveLocalModel, runLocalCommand, saveRun, setLocalSecret, setProviderEnabled, setTelegramBotUsername, startTelegramPolling, stopTelegramPolling, telegramConfig, telegramRequestWithToken, verifyTelegramBotToken, whatsappConfig }) {
+export function registerConnectionRoutes({ addTriggerCard, CLAUDE, CODEX, LOCAL_BASE_URL, PROVIDER_SETTINGS_FILE, TELEGRAM_STATE_FILE, VISION_MODEL, VOICE_PYTHON, app, chooseProvider, clearLocalSecret, cloudPlanConfig, launchProviderRun, localModels, mediaInstallation, mediaModesConfig, providerRunModel, providers, readProjects, readProviderSettings, resolveLocalModel, runLocalCommand, saveRun, setLocalSecret, setProviderEnabled, setTelegramBotUsername, startTelegramPolling, stopTelegramPolling, telegramConfig, telegramRequestWithToken, verifyTelegramBotToken, whatsappConfig }) {
 app.post('/api/connections/:provider/login', (req, res) => {
   const commands = { codex: [CODEX, 'login'], claude: [CLAUDE, 'auth', 'login'] };
   const selected = commands[req.params.provider];
@@ -434,6 +434,7 @@ const whatsappWebhook = (req, res) => {
   if (!['gemini', 'deepseek', 'local'].includes(route.provider) && !isGitRepo(project.repoPath)) return res.status(422).type('text/xml').send('<Response><Message>That project requires a connected local Git repository.</Message></Response>');
   const localMode = route.provider === 'local' && isSimpleLocalTask(prompt) ? 'write' : 'plan';
   const run = { id: randomUUID(), projectId: project.id, projectName: project.name, provider: route.provider, routeReason: 'Started via authorized WhatsApp.', model: providerRunModel(route.provider), localMode, prompt, status: 'queued', createdAt: new Date().toISOString(), source: 'whatsapp' };
+  addTriggerCard(run, { source: 'WhatsApp' });
   saveRun(run);
   launchProviderRun(run, project);
   res.type('text/xml').send(`<Response><Message>${escapeTwiml(`🚀 Orbit started ${project.name} with ${route.provider}. Check Orbit to view progress and approve changes.`)}</Message></Response>`);

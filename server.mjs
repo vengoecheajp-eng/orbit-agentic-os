@@ -74,6 +74,7 @@ import { registerRunMergeRoutes } from './run-merge-routes.mjs';
 import { registerProjectRoutes } from './project-routes.mjs';
 import { createPlanLaunchers } from './plan-launchers.mjs';
 import { registerRunStartRoutes } from './run-start-routes.mjs';
+import { createTriggerCards } from './trigger-cards.mjs';
 
 const app = express();
 const ROOT = resolve('.');
@@ -865,7 +866,8 @@ function runCommand(command, args, {
     });
   });
 }
-const { telegramConfig, telegramRequestWithToken, verifyTelegramBotToken, setTelegramBotUsername, notifyTelegramDependencyRequest, stopTelegramPolling, startTelegramPolling } = createTelegramBot({ OLLAMA_NATIVE_URL, PROVIDER_SETTINGS_FILE, RUNS_DIR, TELEGRAM_CONVERSATIONS_FILE, TELEGRAM_MEDIA_DIR, TELEGRAM_STATE_FILE, VISION_MODEL, VOICE_MODEL, VOICE_PYTHON, approveDependencyRequest, chooseProvider, launchProviderRun, localModelAvailable, mediaModesConfig, providerRunModel, providers, readProjects, readProviderSettings, rejectDependencyRequest, resolveLocalModel, runLocalCommand, saveRun, telegramPolling, voiceEngineReady });
+const { addTriggerCard } = createTriggerCards({ readProjects, writeProjects });
+const { telegramConfig, telegramRequestWithToken, verifyTelegramBotToken, setTelegramBotUsername, notifyTelegramDependencyRequest, stopTelegramPolling, startTelegramPolling } = createTelegramBot({ addTriggerCard, OLLAMA_NATIVE_URL, PROVIDER_SETTINGS_FILE, RUNS_DIR, TELEGRAM_CONVERSATIONS_FILE, TELEGRAM_MEDIA_DIR, TELEGRAM_STATE_FILE, VISION_MODEL, VOICE_MODEL, VOICE_PYTHON, approveDependencyRequest, chooseProvider, launchProviderRun, localModelAvailable, mediaModesConfig, providerRunModel, providers, readProjects, readProviderSettings, rejectDependencyRequest, resolveLocalModel, runLocalCommand, saveRun, telegramPolling, voiceEngineReady });
 // ---------------------------------------------------------------------------
 const { availablePreviewPort, committedOrbitLinks, latestPreviewSource, removeOrbitLinks } = createPreviewSpot({
   runsDirectory: RUNS_DIR,
@@ -2068,7 +2070,7 @@ app.post('/api/prompts/optimize', async (req, res) => {
   } catch { /* The heuristic result is always a safe local fallback. */ }
   res.json({ original, optimized: heuristic, tokenSavingsEstimate: savings(heuristic), method: 'heuristic', notice: 'Instant local cleanup; Ollama compression did not respond.' });
 });
-const { whatsappWebhook } = registerConnectionRoutes({ CLAUDE, CODEX, LOCAL_BASE_URL, PROVIDER_SETTINGS_FILE, TELEGRAM_STATE_FILE, VISION_MODEL, VOICE_PYTHON, app, chooseProvider, clearLocalSecret, cloudPlanConfig, launchProviderRun, localModels, mediaInstallation, mediaModesConfig, providerRunModel, providers, readProjects, readProviderSettings, resolveLocalModel, runLocalCommand, saveRun, setLocalSecret, setProviderEnabled, setTelegramBotUsername, startTelegramPolling, stopTelegramPolling, telegramConfig, telegramRequestWithToken, verifyTelegramBotToken, whatsappConfig });
+const { whatsappWebhook } = registerConnectionRoutes({ addTriggerCard, CLAUDE, CODEX, LOCAL_BASE_URL, PROVIDER_SETTINGS_FILE, TELEGRAM_STATE_FILE, VISION_MODEL, VOICE_PYTHON, app, chooseProvider, clearLocalSecret, cloudPlanConfig, launchProviderRun, localModels, mediaInstallation, mediaModesConfig, providerRunModel, providers, readProjects, readProviderSettings, resolveLocalModel, runLocalCommand, saveRun, setLocalSecret, setProviderEnabled, setTelegramBotUsername, startTelegramPolling, stopTelegramPolling, telegramConfig, telegramRequestWithToken, verifyTelegramBotToken, whatsappConfig });
 
 
 

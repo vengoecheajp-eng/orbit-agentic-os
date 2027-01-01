@@ -6,6 +6,7 @@ import { deactivateExecution, terminateExecutionEntry } from './execution-owners
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
 import { ORBIT_LINK_NAMES } from './preview-room.mjs';
 import { calculateRealProgress } from './home-cards.mjs';
+import { isInternalTask } from './trigger-cards.mjs';
 import { validStoredHeadRef } from './head-ref.mjs';
 import { isGitRepo } from './tool-check.mjs';
 
@@ -368,7 +369,7 @@ app.post('/api/runs/:id/merge', exclusiveRunMutation, (req, res) => {
             completedTaskTitle = task.title;
           }
           targetProject.progress = calculateRealProgress(targetProject);
-          const nextIndex = targetProject.tasks.findIndex(t => Array.isArray(t) ? !t[2] : !t.completed);
+          const nextIndex = targetProject.tasks.findIndex(t => !isInternalTask(t) && (Array.isArray(t) ? !t[2] : !t.completed));
           if (nextIndex >= 0) {
             const nextPending = targetProject.tasks[nextIndex];
             targetProject.next = Array.isArray(nextPending) ? nextPending[0] : nextPending.title;
