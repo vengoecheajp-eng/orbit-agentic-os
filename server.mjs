@@ -17,6 +17,7 @@ import { createModelCatalog, codexCachedModels } from './model-catalog.mjs';
 import { editableSourcePath } from './workspace-patch.mjs';
 import { agentToolProtocol, executeAgentTool, parseAgentAction } from './agent-tools.mjs';
 import { checkpointPrompt, createRunCheckpoint } from './run-context.mjs';
+import { costStory, interruptDecision, plainRoute } from './run-ledger.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
@@ -1297,6 +1298,8 @@ async function reconcileOrphanedExecutions() {
       saveRun(run);
       continue;
     }
+    const decision = interruptDecision(run, unreleasedOwner);
+    if (decision) Object.assign(run, decision);
     const cleanup = cleanupRecordedSkillRuntime(run);
     if (!cleanup.ok) {
       run.status = 'awaiting_review';
@@ -1304,7 +1307,7 @@ async function reconcileOrphanedExecutions() {
       run.error = `The interrupted run stopped, but Orbit refused unsafe skill-runtime cleanup: ${cleanup.error}`;
       delete run.verification;
     }
-    if (unreleasedOwner || !cleanup.skipped) saveRun(run);
+    if (unreleasedOwner || !cleanup.skipped || decision) saveRun(run);
   }
 }
 
@@ -8168,6 +8171,26 @@ app.post('/api/runs/:id/reply', (req, res) => {
   res.status(202).json(run);
   launchProviderRun(run, project, reply);
 });
+app.post('/api/runs/:id/continue', (req, res) => {
+  const run = getRun(req.params.id);
+  if (!run) return res.status(404).json({ error: 'Run not found.' });
+  if (!run.interrupted) return res.status(409).json({ error: 'This run was not cut off.' });
+  if (rejectUnsafeExecutionLifecycle(res, run)) return;
+  const project = readProjects().find(item => item.id === run.projectId);
+  if (!project) return res.status(404).json({ error: 'Project not found.' });
+  if ((run.executionMode || 'code') === 'code' && (!run.worktreePath || !existsSync(run.worktreePath))) {
+    return res.status(409).json({ error: 'The copy is gone. Start a new run.' });
+  }
+  run.interrupted = false;
+  run.error = '';
+  run.status = 'queued';
+  run.continuedAt = new Date().toISOString();
+  run.contextCheckpoint = createRunCheckpoint(run, 'resumed');
+  run.routeNote = plainRoute(run);
+  saveRun(run);
+  res.status(202).json(run);
+  launchProviderRun(run, project, 'Continue the interrupted task from the existing isolated copy. Keep the current changes and do not start over.');
+});
 app.post('/api/runs/:id/follow-up', exclusiveRunMutation, async (req, res) => {
   const run = getRun(req.params.id);
   const startingGeneration = run?.executionGeneration || null;
@@ -8860,6 +8883,7 @@ app.post('/api/runs', async (req, res) => {
   }
   run.executionMode = executionMode;
   run.modelAdvice = modelAdvice(run.prompt, provider, model, providers());
+  run.routeNote = plainRoute(run);
   try { reserveRunClaim(run, project, req.body.paths); }
   catch (error) { return res.status(error.status || 400).json({ error: error.message, waitingOn: error.waitingOn, conflict: error.conflict }); }
   if (run.executionMode === 'code' && Array.isArray(req.body.paths) && isGitRepo(project.repoPath)) {

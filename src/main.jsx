@@ -12,6 +12,7 @@ import {
 import './styles.css';
 import { modelAdvice } from '../model-policy.mjs';
 import { workState, needsDecision, isWorking, workTitle, runTime, sortWork, recentProjects, filterWork, plainProgress } from './work-state.mjs';
+import { costStory, plainRoute } from '../run-ledger.mjs';
 import { dictionaries, uiCopy, conciergeCopy } from './copy.jsx';
 
 const LocaleContext = createContext('en');
@@ -444,7 +445,8 @@ function beginnerNote(run) {
     accept: ['The checks passed. If you like it, you can add it to your project. If not, throw it away.', 'Las pruebas pasaron. Si te gusta, lo puedes unir a tu proyecto. Si no, lo puedes tirar.'],
     done: ['This one is finished.', 'Esto ya terminó.'],
     merged: ['This change is now part of your project.', 'Este cambio ya es parte de tu proyecto.'],
-    stopped: ['This was stopped. Nothing was mixed into your project.', 'Esto se detuvo. No se mezcló nada con tu proyecto.']
+    stopped: ['This was stopped. Nothing was mixed into your project.', 'Esto se detuvo. No se mezcló nada con tu proyecto.'],
+    resume: ['Orbit stopped in the middle. The copy is still here. You can tell it to continue.', 'Orbit se detuvo a la mitad. La copia sigue aquí. Puedes decirle que siga.']
   };
   return localeText(...(notes[plainProgress(run).tone] || notes.watch));
 }
@@ -461,6 +463,24 @@ function BeginnerPath({ run }) {
     <p>{beginnerNote(run)}</p>
     <ol>{stops.map(([english, spanish], index) => <li key={english} className={progress.index > index ? 'done' : progress.index === index ? 'now' : ''}>{index + 1}. {localeText(english, spanish)}</li>)}</ol>
   </div>;
+}
+
+function helperStory(run) {
+  const route = run.routeNote || plainRoute(run);
+  const routes = {
+    small: ['Orbit picked the helper on this computer because the task looks small.', 'Orbit eligió el ayudante de esta computadora porque la tarea se ve pequeña.'],
+    careful: ['Orbit picked a stronger helper because this task needs more care.', 'Orbit eligió un ayudante más fuerte porque esta tarea pide más cuidado.'],
+    chosen: ['You picked this helper.', 'Tú elegiste este ayudante.']
+  };
+  const cost = costStory(run);
+  const costs = {
+    local: ['It did not spend cloud money.', 'No gastó dinero de la nube.'],
+    plan: ['This is part of your monthly plan, not a separate bill.', 'Esto va en tu plan mensual, no en una cuenta aparte.'],
+    metered: [`About $${Number(cost.usd).toFixed(4)}.`, `Como $${Number(cost.usd).toFixed(4)}.`],
+    unpriced: ['The words were counted, but Orbit does not know the price yet.', 'Se contaron las palabras, pero Orbit todavía no sabe el precio.']
+  };
+  const money = costs[cost.kind] ? ` ${localeText(...costs[cost.kind])}` : '';
+  return `${localeText(...(routes[route] || routes.chosen))}${money}`;
 }
 
 function GithubLight({ projectId, head = '' }) {
@@ -4940,6 +4960,18 @@ function RunMonitor({ run, providers = [], onClose, onOpenRun = null, copy = dic
     setStopping(false);
   };
 
+  const continueRun = async () => {
+    setTerminalNotice('');
+    try {
+      const response = await fetch(`/api/runs/${run.id}/continue`, { method: 'POST' });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || localeText('Could not continue.', 'No se pudo continuar.'));
+      setTerminalNotice(localeText('Continuing from the same copy.', 'Sigue desde la misma copia.'));
+    } catch (error) {
+      setTerminalNotice(error.message);
+    }
+  };
+
   const openOsTerminal = async (mode = 'workspace') => {
     try {
       const res = await fetch(`/api/runs/${run.id}/open-terminal`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) });
@@ -5084,6 +5116,8 @@ function RunMonitor({ run, providers = [], onClose, onOpenRun = null, copy = dic
           </div>
           <BeginnerPath run={run}/>
           <GithubLight projectId={run.projectId} head={run.verification?.headCommit || ''}/>
+          <p className="helper-story">{helperStory(run)}</p>
+          {run.interrupted && <button className="new-button" type="button" onClick={continueRun}>{localeText('Continue from the same copy', 'Seguir desde la misma copia')}</button>}
           {run.pipeline && run.pipelineStages && (
             <div className="pipeline-monitor-banner">
               <div className="pipeline-monitor-title">

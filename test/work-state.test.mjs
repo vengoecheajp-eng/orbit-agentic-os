@@ -36,5 +36,6 @@ describe('work-first presentation', () => {
     expect(plainProgress({ status: 'awaiting_review', gateStatus: 'needs_attention' })).toEqual({ index: 3, tone: 'look' });
     expect(plainProgress({ status: 'merged' })).toEqual({ index: 4, tone: 'merged' });
     expect(plainProgress({ status: 'cancelled' }).tone).toBe('stopped');
+    expect(plainProgress({ status: 'failed', interrupted: true }).tone).toBe('resume');
   });
 });

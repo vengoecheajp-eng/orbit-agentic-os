@@ -22,6 +22,7 @@ export function plainProgress(run = {}) {
   const gate = run.gateStatus;
   if (status === 'merged') return { index: 4, tone: 'merged' };
   if (status === 'cancelled' || status === 'discarded') return { index: 1, tone: 'stopped' };
+  if (run.interrupted) return { index: 1, tone: 'resume' };
   if (status === 'awaiting_dependency_approval' || gate === 'dependency_approval') return { index: 1, tone: 'answer' };
   const state = workState(run);
   if (state === 'queued') return { index: 0, tone: 'wait' };
