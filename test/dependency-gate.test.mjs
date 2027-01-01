@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { customIndexEcosystems, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, dependencySource, diffManifest, expectedInstallLockfiles, hasDependencyChanges, installInvocation, installStepSignature, lockedPublicSourceEnv, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, projectSetupRule, publicNpmRegistry, registryDisplay, registryName, safeDependencyRelativePath, summarizeInstallError } from '../dependency-gate.mjs';
+import { customIndexEcosystems, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, dependencySource, diffManifest, expectedInstallLockfiles, hasDependencyChanges, installInvocation, installStepSignature, lockedPublicSourceEnv, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, projectSetupRule, publicNpmRegistry, registryDisplay, registryName, rememberSetup, rememberedSetup, safeDependencyRelativePath, setupMemoryKey, summarizeInstallError } from '../dependency-gate.mjs';
 
 describe('dependency diff', () => {
   it('reports new packages, version changes, and install scripts', () => {
@@ -135,7 +135,12 @@ describe('project setup door', () => {
     expect(projectSetupRule('composer').lockfile).toBe('composer.lock');
     expect(projectSetupRule('hex').lockfile).toBe('mix.lock');
     expect(projectSetupRule('pub').lockfile).toBe('pubspec.lock');
-    expect(projectSetupRule('cargo')).toBeNull();
+    expect(projectSetupRule('cargo').lockfile).toBe('Cargo.lock');
+    expect(projectSetupRule('go').fetchesOnly).toBe(true);
     expect(projectSetupRule('gradle')).toBeNull();
+    const key = setupMemoryKey('cargo', '.', 'lock-v1');
+    expect(rememberedSetup({}, key)).toBe(false);
+    expect(rememberedSetup(rememberSetup({}, key), key)).toBe(true);
+    expect(setupMemoryKey('cargo', '.', 'lock-v2')).not.toBe(key);
   });
 });
