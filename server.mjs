@@ -21,6 +21,7 @@ import { safeSnapshot } from './door.mjs';
 import { interruptDecision, plainRoute } from './run-ledger.mjs';
 import { githubRequest, normalizeGithubRepo } from './github-client.mjs';
 import { containsSensitiveReviewMaterial, redactReviewText, REVIEW_DIFF_LIMIT, sanitizeReviewText } from './review-redaction.mjs';
+import { chooseProvider as chooseAvailableProvider, isSimpleLocalTask } from './provider-route.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
@@ -3852,12 +3853,6 @@ function localModels() {
   } catch { return []; }
 }
 function localModelAvailable() { return localModels().length > 0; }
-function isSimpleLocalTask(prompt) {
-  const text = String(prompt || '').trim();
-  if (text.length > 360) return false;
-  if (/architecture|migration|security|auth|database|schema|refactor|integration|deploy|production|api|payment/i.test(text)) return false;
-  return /change|adjust|fix|text|color|style|button|label|copy|typo|link|spacing|padding/i.test(text);
-}
 function ghAvailable() { return spawnSync(GH, ['--version'], { encoding: 'utf8' }).status === 0; }
 function isGitRepo(directory) {
   return Boolean(directory) && existsSync(directory) && spawnSync('git', ['-C', directory, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' }).status === 0;
@@ -5133,30 +5128,7 @@ function detectProviders() {
   });
 }
 function chooseProvider(prompt, requested) {
-  if (requested && requested !== 'auto') return { provider: requested, reason: 'Provider chosen manually.' };
-  const route = routeByPrompt(prompt);
-  const available = providers().filter(item => item.available);
-  if (available.some(item => item.id === route.provider)) return route;
-  // The preferred provider is not connected: fall back to one that is,
-  // favouring agents that can edit the repository.
-  const fallback = available.find(item => item.mode === 'write') || available[0];
-  return fallback ? { provider: fallback.id, reason: `${route.reason} ${route.provider} is not connected, so ${fallback.label} was used.` } : route;
-}
-function routeByPrompt(prompt) {
-  const available = providers().filter(item => item.available);
-  const local = available.find(item => item.id === 'local');
-  if (!available.length) return { provider: 'local', reason: 'Connect a provider to continue.' };
-  if (isSimpleLocalTask(prompt) && local) return { provider: 'local', reason: 'Short, low-risk change: runs locally in a secure worktree.' };
-  if (/summary|summarize|classify|extract|triage|prioritize|organize|synthesize|brief|task list/i.test(prompt) && local) {
-    return { provider: 'local', reason: 'Fast analysis or summary task: kept private with zero token cost.' };
-  }
-  if (/architecture|security|migration|audit|review|investigate|strategy|decision/i.test(prompt) && available.some(item => item.id === 'claude')) {
-    return { provider: 'claude', reason: 'Analysis or review task requiring deeper reasoning.' };
-  }
-  if (/research|compare|market|competitor|current|latest|sources/i.test(prompt) && providers().find(item => item.id === 'xai' && item.available)) {
-    return { provider: 'xai', reason: 'Research-oriented task routed to configured xAI Grok planning mode.' };
-  }
-  return { provider: available.find(item => item.id === 'codex')?.id || local?.id || available[0].id, reason: 'Available implementation provider; your selected model remains under your control.' };
+  return chooseAvailableProvider(prompt, requested, providers().filter(item => item.available));
 }
 const DEPENDENCY_RULE = 'Do not install packages or run a package manager install. If a new dependency is truly required, add it to package.json with a version range and explain why in your summary; Orbit asks the user to approve it and installs it for you.';
 const DIRECT_AGENT_MAX_TURNS = 12;
