@@ -68,6 +68,9 @@ import { createHelperPick } from './helper-pick.mjs';
 import { createPreviewSpot } from './preview-spot.mjs';
 import { createDependencyScan } from './dependency-scan.mjs';
 import { createMemoryNote } from './memory-note.mjs';
+import { createTelegramBook } from './telegram-book.mjs';
+import { readManifestText, runBaseCommit, sha256 } from './fingerprint.mjs';
+import { createStarterRoom } from './starter-room.mjs';
 import { DEPLOYMENT_TARGETS, deploymentTargetStatus, safeCloudflareProjectName, safeCustomDeploymentCommand, safeDeploymentDirectory } from './deploy-door.mjs';
 import { sanitizeGeneratedSvg } from './svg-safety.mjs';
 import { escapeTwiml, validTwilioSignature } from './phone-guard.mjs';
@@ -891,36 +894,12 @@ async function analyseTelegramImage(fileId) {
   if (!analysis) throw new Error('Local image analysis returned no description.');
   return analysis.slice(0, 6000);
 }
-function telegramConfig() {
-  const settings = readProviderSettings();
-  const botToken = String(process.env.TELEGRAM_BOT_TOKEN || '');
-  const authorizedUserId = String(process.env.ORBIT_TELEGRAM_USER_ID || '');
-  const channelEnabled = settings.telegramEnabled !== false;
-  return {
-    enabled: Boolean(channelEnabled && botToken && /^\d{5,20}$/.test(authorizedUserId)),
-    channelEnabled,
-    polling: telegramPolling.active,
-    botTokenConfigured: Boolean(botToken),
-    authorizedUserConfigured: /^\d{5,20}$/.test(authorizedUserId),
-    botUsername: settings.telegramBotUsername || null
-  };
-}
-function readTelegramState() {
-  try { return existsSync(TELEGRAM_STATE_FILE) ? JSON.parse(readFileSync(TELEGRAM_STATE_FILE, 'utf8')) : { offset: 0 }; }
-  catch { return { offset: 0 }; }
-}
-function writeTelegramState(state) {
-  writeFileSync(TELEGRAM_STATE_FILE, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(TELEGRAM_STATE_FILE, 0o600);
-}
-function readTelegramConversations() {
-  try { return existsSync(TELEGRAM_CONVERSATIONS_FILE) ? JSON.parse(readFileSync(TELEGRAM_CONVERSATIONS_FILE, 'utf8')) : {}; }
-  catch { return {}; }
-}
-function writeTelegramConversations(conversations) {
-  writeFileSync(TELEGRAM_CONVERSATIONS_FILE, `${JSON.stringify(conversations, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(TELEGRAM_CONVERSATIONS_FILE, 0o600);
-}
+const { readTelegramConversations, readTelegramState, telegramConfig, writeTelegramConversations, writeTelegramState } = createTelegramBook({
+  stateFile: TELEGRAM_STATE_FILE,
+  conversationsFile: TELEGRAM_CONVERSATIONS_FILE,
+  readProviderSettings,
+  polling: telegramPolling
+});
 async function telegramRequestWithToken(token, method, payload, signal) {
   if (!token) throw new Error('Telegram bot token is not configured.');
   // A self-hosted Bot API server (or a test double) can replace api.telegram.org.
@@ -1179,16 +1158,6 @@ const INSTALL_TIMEOUT = Number(process.env.ORBIT_INSTALL_TIMEOUT_MS || 300000);
 const dependencyInstalls = new Map();
 const registryLookups = new Map();
 
-function readManifestText(text) {
-  try { return JSON.parse(text); } catch { return null; }
-}
-function sha256(text) { return createHash('sha256').update(Buffer.isBuffer(text) ? text : String(text)).digest('hex'); }
-function runBaseCommit(run, project) {
-  if (run.baseCommit) return run.baseCommit;
-  const mainHead = spawnSync('git', ['-C', project.repoPath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
-  const base = mainHead && spawnSync('git', ['-C', run.worktreePath, 'merge-base', 'HEAD', mainHead], { encoding: 'utf8' });
-  return base?.status === 0 ? base.stdout.trim() : null;
-}
 const { assertDependencyTreeSafe, dependencyFileRecord, gitDependencyBlob } = createDependencyReader({ mergeGit, sha256 });
 // Every dependency declaration, lockfile, and registry setting the run added,
 // changed, or deleted, compared with the commit the run started from. A
@@ -2178,31 +2147,6 @@ function localModels() {
 }
 function localModelAvailable() { return localModels().length > 0; }
 const { ghAvailable } = createToolCheck({ githubCli: GH });
-function writeStarterWorkspace(project) {
-  const directory = join(PROJECTS_ROOT, projectDirectoryName(project.name));
-  if (existsSync(directory)) throw new Error(`A local Orbit workspace already exists at ${directory}. Choose a different project name or connect that folder instead.`);
-  const files = starterWorkspaceFiles(project);
-
-  try {
-    mkdirSync(join(directory, 'src'), { recursive: true, mode: 0o700 });
-    for (const [relativePath, content] of Object.entries(files)) writeFileSync(join(directory, relativePath), content, 'utf8');
-    writeFileSync(join(directory, 'PROJECT_MEMORY.md'), generateDefaultMemory({ ...project, repoPath: directory }), 'utf8');
-
-    const initialize = spawnSync('git', ['init', '-b', 'main'], { cwd: directory, encoding: 'utf8', timeout: 10000 });
-    if (initialize.status !== 0) throw new Error(initialize.stderr.trim() || 'Git could not initialize the starter workspace.');
-    spawnSync('git', ['config', 'user.name', 'Orbit Local'], { cwd: directory, encoding: 'utf8', timeout: 5000 });
-    spawnSync('git', ['config', 'user.email', 'orbit@local.invalid'], { cwd: directory, encoding: 'utf8', timeout: 5000 });
-    const add = spawnSync('git', ['add', '.'], { cwd: directory, encoding: 'utf8', timeout: 10000 });
-    if (add.status !== 0) throw new Error(add.stderr.trim() || 'Git could not stage the starter workspace.');
-    const commit = spawnSync('git', ['commit', '-m', 'chore: initialize Orbit MVP'], { cwd: directory, encoding: 'utf8', timeout: 10000 });
-    if (commit.status !== 0) throw new Error(commit.stderr.trim() || 'Git could not create the initial workspace commit.');
-    return directory;
-  } catch (error) {
-    if (existsSync(directory)) rmSync(directory, { recursive: true, force: true });
-    throw error;
-  }
-}
-
 function syncStarterWorkspaceToGithub(project) {
   if (!ghAvailable()) return { ok: false, error: 'GitHub CLI is not installed or authenticated. The local workspace was created and can be connected later.' };
   const created = spawnSync(GH, ['repo', 'create', projectDirectoryName(project.name), '--private', '--source', project.repoPath, '--remote', 'origin', '--push'], { cwd: project.repoPath, encoding: 'utf8', timeout: 60000 });
@@ -2341,6 +2285,7 @@ function readProjectMemoryRecord(project) {
 }
 
 const { generateDefaultMemory, scanProjectStack } = createProjectBrain({ unsafeProjectMemory, skillFileIdentity, sameSkillFileIdentity });
+const { writeStarterWorkspace } = createStarterRoom({ projectsRoot: PROJECTS_ROOT, generateDefaultMemory });
 const { appendCompletedFeatureToMemory, getProjectMemoryContext, readProjectMemory, updateProjectMemory } = createMemoryNote({
   MAX_PROJECT_MEMORY_BYTES,
   atomicReplaceFile,
