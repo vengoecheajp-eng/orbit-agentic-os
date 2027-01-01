@@ -148,3 +148,59 @@ export function reliabilityBoard(runs) {
     return { ...row, judged, passRate: judged ? Math.round((row.passed / judged) * 100) : null };
   }).sort((a, b) => (b.passRate ?? -1) - (a.passRate ?? -1) || b.judged - a.judged || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
 }
+
+const HELPER_NAMES = {
+  xai: 'Grok', claude: 'Claude', gemini: 'Gemini', deepseek: 'DeepSeek',
+  mistral: 'Mistral', groq: 'Groq', nvidia: 'NVIDIA', local: 'the helper on this computer',
+  codex: 'Codex', openai: 'ChatGPT'
+};
+
+function helperName(run) {
+  const provider = HELPER_NAMES[run?.provider] || String(run?.provider || 'A helper');
+  const model = String(run?.model || '').trim();
+  return model ? `${provider} (${model})` : provider;
+}
+
+function joinNames(runs, andWord) {
+  const labels = runs.map(helperName);
+  if (labels.length < 2) return labels[0] || '';
+  return `${labels.slice(0, -1).join(', ')} ${andWord} ${labels.at(-1)}`;
+}
+
+export function evaluationVerdict(runs) {
+  const items = Array.isArray(runs) ? runs : [];
+  if (!items.length) return null;
+  if (items.some(run => ['queued', 'running', 'repairing'].includes(run.status))) {
+    return { en: 'They are still working. Wait before you pick one.', es: 'Todavía están trabajando. Espera antes de elegir uno.' };
+  }
+  const passed = items.filter(run => run.gateStatus === 'verified_ready');
+  if (passed.length === 1) {
+    const rest = items.length > 1 ? { en: ' The rest did not.', es: ' Los demás no.' } : { en: '', es: '' };
+    return {
+      winnerId: passed[0].id || null,
+      en: `${helperName(passed[0])} passed the tests.${rest.en} That is the one to keep.`,
+      es: `${helperName(passed[0])} pasó las pruebas.${rest.es} Ese es el que te conviene.`
+    };
+  }
+  if (passed.length > 1) {
+    return {
+      en: `${joinNames(passed, 'and')} passed the tests. You can keep any of them.`,
+      es: `${joinNames(passed, 'y')} pasaron las pruebas. Puedes quedarte con cualquiera.`
+    };
+  }
+  if (items.some(run => run.gateStatus === 'needs_attention' || run.status === 'failed')) {
+    return { en: 'Nobody passed the tests. Do not mix any of these into the project yet.', es: 'Nadie pasó las pruebas. Todavía no mezcles ninguno con el proyecto.' };
+  }
+  return { en: 'They finished, but the tests were not run. Read the plans before you choose.', es: 'Terminaron, pero no se corrieron las pruebas. Lee los planes antes de elegir.' };
+}
+
+export function boardVerdict(board) {
+  const ranked = (Array.isArray(board) ? board : []).filter(row => row.passRate !== null && row.judged > 0);
+  if (!ranked.length) return null;
+  const [first, second] = ranked;
+  const name = helperName(first);
+  if (!second || first.passRate > second.passRate) {
+    return { en: `${name} passed the most checks.`, es: `${name} pasó más pruebas que los demás.` };
+  }
+  return { en: 'No helper is ahead yet. Keep comparing.', es: 'Todavía nadie va adelante. Sigue comparando.' };
+}

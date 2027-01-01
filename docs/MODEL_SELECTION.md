@@ -49,4 +49,5 @@ Catalog references: [Gemini](https://ai.google.dev/api/models),
 [Ollama](https://docs.ollama.com/api/tags),
 [Groq](https://console.groq.com/docs/api-reference),
 [Mistral](https://docs.mistral.ai/api),
-[xAI](https://docs.x.ai/developers/rest-api-reference/inference/models).
+[xAI](https://docs.x.ai/developers/rest-api-reference/inference/models),
+[NVIDIA NIM](https://docs.api.nvidia.com/nim/reference/llm-apis).

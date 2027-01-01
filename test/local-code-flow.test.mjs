@@ -177,6 +177,7 @@ it('lets a direct local model inspect files through bounded tools before safely 
   expect(result.changedFiles).toContain('app.js');
   expect(result.agentRuntime).toMatchObject({ protocol: 'bounded-tools-v1', lastAction: 'apply_patch' });
   expect(result.agentRuntime.turns).toBe(3);
+  expect(result.claimOverlap.paths).toEqual(['app.js']);
 }, 20000);
 
 it('stores a read-only local reviewer verdict with a fingerprint of the current worktree', async () => {
