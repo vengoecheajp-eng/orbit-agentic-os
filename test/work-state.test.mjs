@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { workState, sortWork, recentProjects, filterWork, workTitle, runTime } from '../src/work-state.mjs';
+import { workState, sortWork, recentProjects, filterWork, workTitle, runTime, plainProgress } from '../src/work-state.mjs';
 
 describe('work-first presentation', () => {
   it('separates waiting, running, unverified review and verified review', () => {
@@ -27,5 +27,15 @@ describe('work-first presentation', () => {
     expect(filterWork(runs, { filter: 'completed', projectId: 'target', query: 'HERMES' }).map(run => run.id)).toEqual(['19']);
     expect(filterWork([{ status: 'awaiting_review' }], { filter: 'ready' })).toEqual([]);
     expect(filterWork([{ status: 'awaiting_review' }], { filter: 'needs' })).toHaveLength(1);
+  });
+  it('tells a new person which stop the work is on and whether they must act', () => {
+    expect(plainProgress({ status: 'queued' })).toEqual({ index: 0, tone: 'wait' });
+    expect(plainProgress({ status: 'running' })).toEqual({ index: 1, tone: 'watch' });
+    expect(plainProgress({ status: 'repairing' })).toEqual({ index: 2, tone: 'watch' });
+    expect(plainProgress({ status: 'awaiting_review', gateStatus: 'verified_ready' })).toEqual({ index: 3, tone: 'accept' });
+    expect(plainProgress({ status: 'awaiting_review', gateStatus: 'needs_attention' })).toEqual({ index: 3, tone: 'look' });
+    expect(plainProgress({ status: 'merged' })).toEqual({ index: 4, tone: 'merged' });
+    expect(plainProgress({ status: 'cancelled' }).tone).toBe('stopped');
+    expect(plainProgress({ status: 'failed', interrupted: true }).tone).toBe('resume');
   });
 });

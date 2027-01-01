@@ -27,7 +27,7 @@ Code agents use an isolated Git worktree, and Orbit never pushes, merges, or del
 
 - Create, update, and remove project records without touching their repositories.
 - Connect a local Git repository and optionally inspect a private GitHub repository, including commits and open pull requests.
-- Run Codex, Claude, Ollama, or Gemini. Codex/Claude edits happen in `orbit/<run-id>` worktrees and finish in review.
+- Run Codex, Claude, Ollama, Gemini, or xAI Grok. Codex, Claude, and Grok code runs happen in `orbit/<run-id>` worktrees and finish in review. Grok can also plan and review.
 - Route simple local changes to Ollama and flag larger local tasks for a stronger model.
 - Compare two or three available models in parallel.
 - Use reusable project workflows for focused implementation, verification repair,
@@ -54,7 +54,7 @@ Code agents use an isolated Git worktree, and Orbit never pushes, merges, or del
 
 ## Run locally
 
-Requirements: macOS, Node.js `^20.19.0 || >=22.12.0`, and Git. Codex, Claude, Ollama, and Gemini are optional integrations.
+Requirements: macOS, Node.js `^20.19.0 || >=22.12.0`, and Git. Codex, Claude, Ollama, Gemini, and xAI Grok are optional integrations.
 
 ```bash
 npm install
@@ -98,6 +98,7 @@ For private GitHub repositories, authenticate GitHub CLI (`gh auth login`) or pl
 - **Codex / Claude:** Orbit detects the local CLI and its existing authenticated session. It uses that provider's existing usage/subscription policy; Orbit does not copy its credentials.
 - **Ollama:** start Ollama locally, then Orbit discovers installed models. It stays on `127.0.0.1`.
 - **Gemini:** Settings lets you paste an API key. It is written to the local ignored `.env` file with owner-only permissions.
+- **xAI Grok:** Add `XAI_API_KEY` to your local `.env`, or paste it in Settings. In code mode, Grok edits an isolated worktree and waits for review. It can also plan and review. The default model is `grok-4`.
 - **Deployment targets:** add only the token for the provider you use to your local `.env`: `VERCEL_TOKEN`, `NETLIFY_AUTH_TOKEN`, `CLOUDFLARE_API_TOKEN`, or `RAILWAY_TOKEN`. The **Deploy** picker always requires a production confirmation; a custom command is restricted to `npm`, `pnpm`, `yarn`, `bun`, `npx`, or `node`.
 
 Provider availability is detected at runtime. Disabled providers are ignored by automatic routing. Orbit itself is free; usage of third-party AI providers, deployment hosts, and tunnel services may incur charges from those providers.

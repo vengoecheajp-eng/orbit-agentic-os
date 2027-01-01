@@ -46,12 +46,40 @@ function exactKeys(action, allowed) {
   if (Object.keys(action).some(key => !allowed.includes(key))) throw new Error('Action has unsupported fields.');
 }
 
+function jsonObjectAt(source, start) {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < source.length; index++) {
+    const character = source[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') inString = true;
+    else if (character === '{') depth += 1;
+    else if (character === '}') {
+      depth -= 1;
+      if (depth === 0) return JSON.parse(source.slice(start, index + 1));
+    }
+  }
+  throw new Error('Return one valid JSON action, without prose or markdown.');
+}
+
 export function parseAgentAction(text) {
   if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_ACTION_BYTES) throw new Error('Model response is missing or too large.');
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = (fenced?.[1] || text).trim();
   let action;
-  try { action = JSON.parse(candidate); } catch { throw new Error('Return one valid JSON action, without prose or markdown.'); }
+  try { action = JSON.parse(candidate); }
+  catch {
+    const start = candidate.indexOf('{');
+    if (start < 0) throw new Error('Return one valid JSON action, without prose or markdown.');
+    try { action = jsonObjectAt(candidate, start); }
+    catch { throw new Error('Return one valid JSON action, without prose or markdown.'); }
+  }
   return validateAgentAction(action);
 }
 

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { evaluationSummary, normalizeProjectBrain, scanProjectCompatibility } from '../project-intelligence.mjs';
+import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility } from '../project-intelligence.mjs';
 
 describe('project intelligence', () => {
   it('reports runtime configuration without reading instructions or MCP secrets', () => {
@@ -31,5 +31,16 @@ describe('project intelligence', () => {
 
   it('summarizes model evaluation evidence rather than choosing a winner', () => {
     expect(evaluationSummary([{ status: 'awaiting_review', gateStatus: 'verified_ready', estimatedCostUsd: 0.2 }, { status: 'failed', gateStatus: 'needs_attention', estimatedCostUsd: 0 }])).toEqual({ total: 2, complete: true, verified: 1, attention: 1, estimatedCostUsd: 0.2 });
+  });
+
+  it('keeps a scoreboard of who passed the checks, without grading unfinished plans', () => {
+    const board = reliabilityBoard([
+      { provider: 'xai', model: 'grok-4', status: 'awaiting_review', gateStatus: 'verified_ready' },
+      { provider: 'xai', model: 'grok-4', status: 'failed', gateStatus: 'needs_attention' },
+      { provider: 'local', model: 'qwen', status: 'completed', gateStatus: null },
+      { provider: 'local', model: 'qwen', status: 'running' }
+    ]);
+    expect(board[0]).toMatchObject({ provider: 'xai', model: 'grok-4', passed: 1, failed: 1, passRate: 50 });
+    expect(board.find(row => row.provider === 'local')).toMatchObject({ passed: 0, failed: 0, ungraded: 1, working: 1, passRate: null });
   });
 });

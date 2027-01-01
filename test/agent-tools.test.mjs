@@ -38,6 +38,11 @@ describe('bounded agent tools', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('accepts one JSON action wrapped in prose, the way cloud models often reply', () => {
+    expect(parseAgentAction('I will list the project.\n{"action":"list_files","path":"src","cursor":0,"limit":20}')).toEqual({ action: 'list_files', path: 'src', cursor: 0, limit: 20 });
+    expect(parseAgentAction('```json\n{"action":"finish","summary":"Done.","limitations":[]}\n```')).toEqual({ action: 'finish', summary: 'Done.', limitations: [] });
+  });
+
   it('uses Orbit-owned verification and keeps its result structured', () => {
     const root = fixture();
     try {
