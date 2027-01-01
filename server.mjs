@@ -38,7 +38,8 @@ import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarke
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
 import { actionsReport } from './github-actions.mjs';
-import { folderOpenPlan } from './desk-shell.mjs';
+import { folderOpenPlan, pageOpenPlan } from './desk-shell.mjs';
+import { OPEN_MODELS, pickOpenModel, safeOpenModelName } from './open-models.mjs';
 import { generateFallbackConciergeReply } from './concierge-card.mjs';
 import { normalizeProjectTasks, projectTaskDetail, readProjectSourceGraph } from './project-desk.mjs';
 import { buildTaskGraph, normalizeClaimPaths } from './task-graph.mjs';
@@ -3754,7 +3755,7 @@ app.get('/api/ollama/pull-status', (_req, res) => {
 });
 
 app.post('/api/ollama/pull', async (req, res) => {
-  const model = String(req.body.model || '').trim();
+  const model = safeOpenModelName(req.body.model);
   if (!model) return res.status(400).json({ error: 'Especifica el modelo a descargar.' });
   if (ollamaPullState.pulling) return res.status(409).json({ error: `Ya hay una descarga activa (${ollamaPullState.model}).` });
 
@@ -3774,12 +3775,9 @@ app.get('/api/system/specs', (_req, res) => {
   const ollamaInstalled = commandExists('ollama') || existsSync('/Applications/Ollama.app') || existsSync('/usr/local/bin/ollama');
   const ollamaRunning = installedLocalModels.length > 0 || (spawnSync('curl', ['-fsS', '--max-time', '1', 'http://127.0.0.1:11434/api/tags'], { encoding: 'utf8' }).status === 0);
 
-  let recommendedModel = 'llama3.2:3b';
-  let recommendedModelLabel = 'Llama 3.2 (3B) · Ultra Ligero (~2GB)';
-  if (ramGb >= 16) {
-    recommendedModel = 'qwen2.5-coder:7b';
-    recommendedModelLabel = 'Qwen 2.5 Coder (7B) · Especialista en Código (~4.7GB)';
-  }
+  const picked = pickOpenModel(ramGb);
+  const recommendedModel = picked.id;
+  const recommendedModelLabel = `${picked.name} · ${picked.ram}`;
 
   res.json({
     platform,
@@ -3794,7 +3792,8 @@ app.get('/api/system/specs', (_req, res) => {
       running: ollamaRunning,
       models: installedLocalModels,
       activeModel: resolveLocalModel(),
-      pullState: ollamaPullState
+      pullState: ollamaPullState,
+      shelf: OPEN_MODELS
     },
     providers: providers(),
     needsOnboarding: !providers().some(p => p.ready && p.id !== 'local') && installedLocalModels.length === 0
@@ -3808,12 +3807,11 @@ app.post('/api/onboarding/bootstrap-ollama', async (req, res) => {
   const running = models.length > 0 || (spawnSync('curl', ['-fsS', '--max-time', '1', 'http://127.0.0.1:11434/api/tags'], { encoding: 'utf8' }).status === 0);
 
   if (!installed) {
-    if (platform === 'darwin') {
-      spawn('open', ['https://ollama.com/download/Ollama-darwin.zip']);
-    } else if (platform === 'win32') {
-      spawn('cmd', ['/c', 'start', 'https://ollama.com/download/OllamaSetup.exe']);
-    } else {
-      spawn('open', ['https://ollama.com/download']);
+    const plan = pageOpenPlan(platform, platform === 'win32' ? 'https://ollama.com/download/OllamaSetup.exe' : platform === 'darwin' ? 'https://ollama.com/download/Ollama-darwin.zip' : 'https://ollama.com/download');
+    if (plan) {
+      const child = spawn(plan.command, plan.args, { detached: true, stdio: 'ignore' });
+      child.on('error', () => {});
+      child.unref();
     }
     return res.json({ ok: true, status: 'installer_opened', message: 'Descarga de Ollama iniciada en tu navegador.' });
   }
@@ -3828,7 +3826,8 @@ app.post('/api/onboarding/bootstrap-ollama', async (req, res) => {
   }
 
   const ramGb = Math.round(os.totalmem() / (1024 ** 3));
-  const modelToPull = req.body.model || (ramGb >= 16 ? 'qwen2.5-coder:7b' : 'llama3.2:3b');
+  const requested = safeOpenModelName(req.body.model);
+  const modelToPull = requested || pickOpenModel(ramGb).id;
 
   if (!models.includes(modelToPull)) {
     triggerOllamaPull(modelToPull);

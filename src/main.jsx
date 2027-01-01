@@ -12,6 +12,7 @@ import {
 import './styles.css';
 import { modelAdvice } from '../model-policy.mjs';
 import { grokSeat } from '../helper-seat.mjs';
+import { OPEN_MODELS } from '../open-models.mjs';
 import { workState, needsDecision, isWorking, workTitle, runTime, sortWork, recentProjects, filterWork, plainProgress, nextMove } from './work-state.mjs';
 import { costStory, plainRoute } from '../run-ledger.mjs';
 import { dictionaries, uiCopy, conciergeCopy } from './copy.jsx';
@@ -2967,48 +2968,8 @@ function ProjectPreviewModal({ project, copy, onClose }) {
   return <div className="modal-backdrop"><section ref={dialogRef} className="modal live-preview" role="dialog" aria-modal="true" aria-label={`${copy.livePreview}: ${project.name}`}><button className="close" onClick={onClose} aria-label={localeText('Close live preview', 'Cerrar vista previa en vivo')}><X size={18}/></button><div className="preview-header"><div><p className="eyebrow">{copy.livePreview}</p><h2>{project.name}</h2><small>{preview?.source ? `${localeText('Serving', 'Sirviendo')}: ${preview.source}` : copy.previewStarting}</small></div><div className="preview-mode"><button className={mode === 'mobile' ? 'active' : ''} onClick={() => setMode('mobile')}><Smartphone size={14}/>{copy.previewMobile}</button><button className={mode === 'desktop' ? 'active' : ''} onClick={() => setMode('desktop')}><Monitor size={14}/>{copy.previewDesktop}</button><button className={inspectorActive ? 'inspector-toggle active' : 'inspector-toggle'} onClick={() => setInspectorActive(current => !current)}><Eye size={14}/>{inspectorActive ? copy.previewCancel : copy.visualInspector}</button></div></div>{inspectorActive && <form className="visual-inspector" onSubmit={submitInspector}><input autoFocus value={inspectorPrompt} onChange={event => setInspectorPrompt(event.target.value)} placeholder={copy.previewInspectorPlaceholder}/><button className="new-button" type="submit">{copy.applyChange}</button></form>}{notice && <p className="run-notice">{notice}</p>}{dependencySetup && <section className="preview-dependency-approval" aria-labelledby="preview-dependency-title" aria-live="polite"><div><p className="eyebrow">{localeText('DEPENDENCY APPROVAL', 'APROBACIÓN DE DEPENDENCIAS')}</p><h3 id="preview-dependency-title">{localeText('Review before Orbit starts this project', 'Revisa antes de que Orbit inicie este proyecto')}</h3><p>{dependencySetup.message}</p></div><ul>{dependencySetup.plans.map((plan, index) => <li key={`${plan.ecosystem}-${plan.directory}-${index}`}><span>{plan.ecosystem}</span><code>{plan.command}</code><small>{localeText('Working directory', 'Directorio de trabajo')}: {plan.directory}</small></li>)}</ul><p className="preview-dependency-safety"><ShieldCheck size={14}/>{localeText('Recommended: install with package scripts disabled. Nothing runs until you approve.', 'Recomendado: instalar con scripts de paquetes deshabilitados. Nada se ejecuta hasta que lo apruebes.')}</p><div className="preview-dependency-actions"><button className="new-button" type="button" disabled={Boolean(dependencyApprovalBusy)} onClick={() => approvePreviewDependencies()}>{dependencyApprovalBusy === 'safe' ? localeText('Installing safely…', 'Instalando de forma segura…') : localeText('Approve safely & start preview', 'Aprobar de forma segura e iniciar vista previa')}</button><button className="text-button danger-button" type="button" disabled={Boolean(dependencyApprovalBusy)} onClick={() => approvePreviewDependencies({ allowScripts: true })}>{dependencyApprovalBusy === 'scripts' ? localeText('Installing with scripts…', 'Instalando con scripts…') : localeText('Allow install scripts & start', 'Permitir scripts e iniciar')}</button></div></section>}{loading && <p className="empty-copy" role="status">{copy.previewSandbox}</p>}{error && <div className="run-notice" role="alert">{error}</div>}{preview?.url && <div className={`preview-frame ${mode}`}><iframe title={`${copy.livePreview}: ${project.name}`} src={preview.url}/></div>}{preview?.url && <section className="preview-share"><div><strong>{localeText('Share this preview', 'Compartir esta vista previa')}</strong><p>{needsCloudflared ? localeText('Cloudflare Tunnel is needed to create a temporary public link. It will be installed only after you explicitly approve it.', 'Cloudflare Tunnel es necesario para crear un enlace público temporal. Solo se instalará después de tu aprobación explícita.') : localeText('Creates a temporary public link. Anyone with the link can view this development preview until you stop it.', 'Crea un enlace público temporal. Cualquiera con el enlace podrá ver esta vista previa hasta que la detengas.')}</p></div>{sharedUrl ? <div className="preview-share-controls"><input readOnly value={sharedUrl} aria-label={localeText('Temporary public preview link', 'Enlace público temporal de vista previa')}/><button className="text-button" onClick={copySharedUrl}><Copy size={14}/>{localeText('Copy link', 'Copiar enlace')}</button><a className="text-button" href={sharedUrl} target="_blank" rel="noreferrer"><ExternalLink size={14}/>{localeText('Open', 'Abrir')}</a><button className="text-button danger-button" onClick={stopSharing}><Square size={13}/>{localeText('Stop sharing', 'Dejar de compartir')}</button></div> : needsCloudflared ? <button className="new-button" disabled={installingCloudflared} onClick={installCloudflared}>{installingCloudflared ? localeText('Installing Cloudflare Tunnel…', 'Instalando Cloudflare Tunnel…') : localeText('Install Cloudflare Tunnel', 'Instalar Cloudflare Tunnel')}</button> : <button className="new-button" disabled={sharing} onClick={sharePreview}>{sharing ? localeText('Creating secure link…', 'Creando enlace seguro…') : localeText('Share temporary preview', 'Compartir vista previa temporal')}</button>}</section>}<div className="preview-actions"><button className="text-button" disabled={loading || Boolean(dependencyApprovalBusy)} onClick={() => start(true)}><RefreshCw size={14}/>{copy.restartPreview}</button>{preview?.url && <a className="new-button" href={preview.url} target="_blank" rel="noreferrer">{copy.openNewTab}</a>}<button className="text-button danger-button" onClick={async () => { await fetch(`/api/projects/${project.id}/preview`, { method: 'DELETE' }); onClose(); }}><Square size={13}/>{copy.stop}</button></div></section></div>;
 }
 
-const SUGGESTED_LOCAL_MODELS = [
-  {
-    id: 'deepseek-r1:14b',
-    name: 'DeepSeek-R1 (14B)',
-    tag: 'Recomendado 16GB+ RAM',
-    ram: '~9.0 GB',
-    desc: 'Razonamiento lógico y matemático profundo con pensamiento paso a paso.',
-    descEn: 'Deep logical and mathematical reasoning with step-by-step thinking.'
-  },
-  {
-    id: 'deepseek-r1:8b',
-    name: 'DeepSeek-R1 (8B)',
-    tag: 'Ideal 8GB-16GB RAM',
-    ram: '~4.9 GB',
-    desc: 'Versión balanceada de razonamiento para cualquier Mac o PC moderna.',
-    descEn: 'Balanced reasoning for any modern Mac or PC.'
-  },
-  {
-    id: 'qwen2.5-coder:14b',
-    name: 'Qwen 2.5 Coder (14B)',
-    tag: 'Especialista en Código (16GB+)',
-    ram: '~9.0 GB',
-    desc: 'El mejor modelo local para generar código limpio, escribir tests y refactorizar.',
-    descEn: 'A strong local model for clean code, tests, and refactors.'
-  },
-  {
-    id: 'qwen2.5-coder:7b',
-    name: 'Qwen 2.5 Coder (7B)',
-    tag: 'Ligero para Código',
-    ram: '~4.7 GB',
-    desc: 'Modelo de programación rápido y eficiente con bajo consumo de memoria.',
-    descEn: 'Fast, efficient coding with low memory use.'
-  },
-  {
-    id: 'llama3.2:3b',
-    name: 'Llama 3.2 (3B)',
-    tag: 'Ultra Rápido (8GB RAM)',
-    ram: '~2.0 GB',
-    desc: 'Ultra veloz y ligero. Excelente para ajustes de texto, botones, estilos y tareas offline básicas.',
-    descEn: 'Ultra-fast and lightweight. Great for copy, buttons, styling, and basic offline tasks.'
-  }
-];
+const SUGGESTED_LOCAL_MODELS = OPEN_MODELS;
+
 
 function ModelHubOnboarding({ providers, refresh, onOpenGenesis, language = 'en' }) {
   const [notice, setNotice] = useState('');
@@ -3485,8 +3446,8 @@ function ModelHubOnboarding({ providers, refresh, onOpenGenesis, language = 'en'
 
           {/* Suggested Models Catalog */}
           <div className="ollama-catalog-head">
-            <strong style={{ fontSize: 12, color: '#1e293b' }}>{t('Suggested model catalog (one-click download):', 'Catálogo de Modelos Sugeridos (Descarga en 1 Clic):')}</strong>
-            <small style={{ fontSize: 11, color: '#64748b' }}>{t('Optimized for local software development', 'Optimizados para desarrollo de software local')}</small>
+            <strong style={{ fontSize: 12, color: '#1e293b' }}>{t('Open models. They stay on this computer.', 'Modelos abiertos. Se quedan en esta computadora.')}</strong>
+            <small style={{ fontSize: 11, color: '#64748b' }}>{t('Nothing here is sent to the internet while the model works.', 'Mientras trabajan, no mandan tu proyecto a internet.')}</small>
           </div>
           <div className="ollama-models-grid">
             {SUGGESTED_LOCAL_MODELS.map(item => {
