@@ -45,6 +45,9 @@ import { allowedProjectMemoryStatus, parsePorcelainV2Z } from './git-notes.mjs';
 import { createTelegramDesk } from './telegram-desk.mjs';
 import { centerFromSecuritySnapshot, refreshSecurityGate, safeSecurityProjectId, securityReviewFor } from './security-lights.mjs';
 import { createProjectBrain } from './project-brain.mjs';
+import { RECOMMENDED_SKILL_SOURCES, createAgencyShelf } from './agency-shelf.mjs';
+import { createSkillDrawer } from './skill-drawer.mjs';
+import { createReviewLetter } from './review-letter.mjs';
 import { sanitizeGeneratedSvg } from './svg-safety.mjs';
 import { escapeTwiml, validTwilioSignature } from './phone-guard.mjs';
 import { WHATSAPP_WEBHOOK_PATHS, allowedOrigins, configuredPublicOrigin, localAuthority, localPorts, publicRequestKind } from './front-door.mjs';
@@ -79,6 +82,7 @@ const AGENCY_SKILLS_DIRS = [
   AGENCY_SKILLS_DIR,
   join(process.env.HOME || '/Users', '.gemini', 'config', 'skills')
 ];
+const { agencySkillSource, agencySkillsCatalog } = createAgencyShelf({ directories: AGENCY_SKILLS_DIRS });
 const ENV_FILE = join(ROOT, '.env');
 // Prefer an explicit path, then the usual install location, then whatever is on PATH
 // (Linux, Homebrew, npm global installs).
@@ -245,98 +249,16 @@ function snapshotWorktreeTree(directory, headCommit, excludedPaths = []) {
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 }
-function reviewEvidenceForRun(run) {
-  if (!run?.worktreePath || !existsSync(run.worktreePath)) throw new Error('The isolated worktree is unavailable for review.');
-  const directory = realpathSync(run.worktreePath);
-  const base = resolveReviewBase(directory, run.baseCommit);
-  const status = reviewStatus(directory, base);
-  const stateFingerprint = localReviewFingerprint(directory, base, status, run);
-  const coverage = {
-    complete: true, changedPathCount: 0, includedPathCount: 0, protectedPathCount: 0,
-    sensitiveContentCount: 0, unsupportedPathCount: 0, truncatedFileCount: 0,
-    omittedPathCount: 0, unaccountedPathCount: 0, diffTruncated: false
-  };
-  const allPaths = [...new Set(status.entries.flatMap(entry => [entry.path, entry.originalPath]).filter(Boolean))];
-  coverage.changedPathCount = allPaths.length + status.invalidPathCount;
-  coverage.unsupportedPathCount = status.invalidPathCount;
-  const pathsToInspect = allPaths.slice(0, REVIEW_PATH_LIMIT);
-  coverage.omittedPathCount = Math.max(0, allPaths.length - pathsToInspect.length);
-  const eligible = [];
-  for (const path of pathsToInspect) {
-    if (!editableSourcePath(path) || containsSensitiveReviewMaterial(path)) { coverage.protectedPathCount += 1; continue; }
-    let before;
-    let after;
-    try {
-      before = readBaseReviewFile(directory, base, path);
-      after = readCurrentReviewFile(directory, path);
-    } catch {
-      coverage.unsupportedPathCount += 1;
-      continue;
-    }
-    if (before?.unsupported || after?.unsupported || (after?.content && /[\0\uFFFD]/.test(after.content)) || (before?.content && /[\0\uFFFD]/.test(before.content))) {
-      coverage.unsupportedPathCount += 1;
-      continue;
-    }
-    if (before?.partial || after?.partial) { coverage.truncatedFileCount += 1; continue; }
-    if (containsSensitiveReviewMaterial(before?.content) || containsSensitiveReviewMaterial(after?.content)) {
-      coverage.sensitiveContentCount += 1;
-      continue;
-    }
-    if (before || after) eligible.push({ path, before, after });
-    else coverage.unsupportedPathCount += 1;
-  }
-  const capturedIdentity = reviewEvidenceIdentity(eligible);
-  const diff = eligible.map(item => capturedReviewPatch(item.path, item.before, item.after)).join('');
-  const sanitizedDiff = sanitizeReviewText(diff);
-  if (sanitizedDiff.length > REVIEW_DIFF_LIMIT) coverage.diffTruncated = true;
-  coverage.includedPathCount = eligible.length;
-  const accountedPathCount = coverage.includedPathCount + coverage.protectedPathCount + coverage.sensitiveContentCount
-    + coverage.unsupportedPathCount + coverage.truncatedFileCount + coverage.omittedPathCount;
-  coverage.unaccountedPathCount = Math.max(0, coverage.changedPathCount - accountedPathCount);
-  coverage.complete = !coverage.protectedPathCount && !coverage.sensitiveContentCount && !coverage.unsupportedPathCount
-    && !coverage.truncatedFileCount && !coverage.omittedPathCount && !coverage.unaccountedPathCount && !coverage.diffTruncated;
-  coverage.note = coverage.complete
-    ? 'Coverage is complete for the current eligible changed-file evidence.'
-    : 'Coverage is incomplete: protected, sensitive, unsupported, oversized, or bounded evidence was omitted. Omitted content was not reviewed and this result cannot approve a required review.';
-  const snippets = eligible.slice(0, 12).map(item => ({
-    path: item.path,
-    content: redactReviewText(item.after?.content ?? `[Deleted file. Prior content:]\n${item.before?.content || ''}`, 2_000),
-    partial: false
-  }));
-  const finalStatus = reviewStatus(directory, base);
-  const finalStateFingerprint = localReviewFingerprint(directory, base, finalStatus, run);
-  if (finalStateFingerprint !== stateFingerprint) throw new Error('The branch or worktree changed while Orbit prepared review evidence. Retry the review.');
-  const finalEligible = eligible.map(item => ({
-    path: item.path,
-    before: readBaseReviewFile(directory, base, item.path),
-    after: readCurrentReviewFile(directory, item.path)
-  }));
-  if (reviewEvidenceIdentity(finalEligible) !== capturedIdentity) throw new Error('The exact review evidence changed while Orbit prepared it. Retry the review.');
-  const lineCounts = Object.fromEntries(eligible.map(item => [item.path, String(item.after?.content ?? item.before?.content ?? '').split('\n').length]));
-  const contextHash = createHash('sha256').update(JSON.stringify({
-    prompt: run.prompt || '', gateStatus: run.gateStatus || '', gateMessage: run.gateMessage || '', gateChecks: run.gateChecks || {}
-  })).digest('hex');
-  const fingerprint = createHash('sha256').update(JSON.stringify({
-    version: 5, base, branch: run.branch || null, headCommit: status.headCommit, headTree: status.headTree,
-    evidenceManifestHash: capturedIdentity, contextHash, coverage
-  })).digest('hex');
-  return {
-    fingerprint, evidenceManifestHash: capturedIdentity, evidenceHeadCommit: status.headCommit,
-    evidenceHeadTree: status.headTree, files: eligible.map(item => item.path), lineCounts,
-    snippets, diff: sanitizedDiff.slice(0, REVIEW_DIFF_LIMIT), coverage, checkSummary: safeReviewCheckSummary(run.gateChecks)
-  };
-}
-function requiredReviewEligibility(run) {
-  if (run?.review?.mode !== 'required') return { ok: true };
-  let evidence;
-  try { evidence = reviewEvidenceForRun(run); }
-  catch (error) { return { ok: false, status: 409, error: `Required reviewer evidence is unavailable: ${error.message}` }; }
-  if (run.review.status !== 'approved') return { ok: false, status: 409, error: 'A required independent review has not approved this run.' };
-  if (!evidence.coverage.complete) return { ok: false, status: 409, error: 'Required reviewer evidence has incomplete coverage. Resolve or remove protected, sensitive, unsupported, or oversized changes before merging.' };
-  if (run.review.evidenceManifestHash !== evidence.evidenceManifestHash) return { ok: false, status: 409, error: 'The exact reviewed file bytes or modes changed after approval. Run the reviewer again before merging.' };
-  if (run.review.evidenceFingerprint !== evidence.fingerprint) return { ok: false, status: 409, error: 'The worktree changed after the required review. Run the reviewer again before merging.' };
-  return { ok: true };
-}
+const { requiredReviewEligibility, reviewEvidenceForRun } = createReviewLetter({
+  REVIEW_PATH_LIMIT,
+  capturedReviewPatch,
+  localReviewFingerprint,
+  readBaseReviewFile,
+  readCurrentReviewFile,
+  resolveReviewBase,
+  reviewEvidenceIdentity,
+  reviewStatus
+});
 function providerRunModel(provider) {
   const settings = readProviderSettings();
   if (CLOUD_PLAN_PROVIDERS[provider]) return cloudPlanConfig(provider).model;
@@ -2443,144 +2365,16 @@ function loadLocalSkillBundle(mainFile) {
   }
   return { content: readFileSync(main, 'utf8'), files, bundled: files.length > 1 };
 }
-const RECOMMENDED_AGENCY_SKILLS = new Set([
-  'design-system', 'ui-ux-pro-max', 'context7-mcp', 'find-skills', 'brand', 'slides',
-  'engineering-database-optimizer', 'engineering-database-reliability-engineer', 'engineering-backend-architect'
-]);
-// Metadata only: Orbit never bundles third-party skill instructions. Each source
-// still goes through the same download, static scan, and explicit approval flow.
-const RECOMMENDED_SKILL_SOURCES = Object.freeze([
-  {
-    id: 'strix-security',
-    name: 'Strix Security Audits',
-    description: 'Security testing workflows for authorized applications and repositories.',
-    category: 'Security',
-    author: 'Strix',
-    license: 'Apache-2.0',
-    sourceUrl: 'https://github.com/usestrix/strix',
-    learnMore: 'https://github.com/usestrix/strix'
-  },
-  {
-    id: 'context7-docs',
-    name: 'Context7 Documentation',
-    description: 'Current, version-specific library documentation for implementation tasks.',
-    category: 'Development',
-    author: 'Upstash',
-    license: 'MIT',
-    sourceUrl: 'https://github.com/upstash/context7/blob/master/plugins/agent-plugins/context7/skills/context7-mcp/SKILL.md',
-    learnMore: 'https://github.com/upstash/context7'
-  },
-  {
-    id: 'openai-docs',
-    name: 'OpenAI Documentation',
-    description: 'Official OpenAI product and API documentation guidance.',
-    category: 'Documentation',
-    author: 'OpenAI',
-    license: 'See source',
-    sourceUrl: 'https://github.com/openai/skills/blob/main/skills/.curated/openai-docs/SKILL.md',
-    learnMore: 'https://github.com/openai/skills'
-  },
-  {
-    id: 'claude-seo',
-    name: 'Claude SEO',
-    description: 'Claude Code SEO workflows for technical audits, schema, content quality, and AI-search readiness. Review its optional browser, API, and model-cost requirements before approval.',
-    category: 'SEO & Marketing',
-    author: 'Agrici Daniel',
-    license: 'MIT',
-    sourceUrl: 'https://github.com/AgriciDaniel/claude-seo',
-    learnMore: 'https://github.com/AgriciDaniel/claude-seo'
-  }
-]);
-function localSkillFrontmatter(content) {
-  const matched = String(content || '').match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const fields = {};
-  if (matched) for (const line of matched[1].split('\n')) {
-    const index = line.indexOf(':');
-    if (index > 0) fields[line.slice(0, index).trim()] = line.slice(index + 1).trim().replace(/^['"]|['"]$/g, '');
-  }
-  return fields;
-}
-function agencySkillsCatalog() {
-  const found = [];
-  const seenFolders = new Set();
-  for (const dir of AGENCY_SKILLS_DIRS) {
-    if (!existsSync(dir)) continue;
-    try {
-      const root = realpathSync(dir);
-      const visit = (directory, depth = 0) => {
-        if (depth > 5 || found.length >= 150) return;
-        for (const entry of readdirSync(directory, { withFileTypes: true })) {
-          const location = join(directory, entry.name);
-          if (entry.isDirectory()) visit(location, depth + 1);
-          else if (entry.isFile() && entry.name === 'SKILL.md') {
-            try {
-              const actual = realpathSync(location);
-              if (!actual.startsWith(`${root}/`)) continue;
-              const content = readFileSync(actual, 'utf8');
-              const fields = localSkillFrontmatter(content);
-              const path = relative(root, actual);
-              const folderName = basename(dirname(actual));
-              if (seenFolders.has(folderName)) continue;
-              seenFolders.add(folderName);
-              const isRecommended = RECOMMENDED_AGENCY_SKILLS.has(folderName) || (fields.name && RECOMMENDED_AGENCY_SKILLS.has(fields.name));
-              found.push({
-                sourceId: `agency:${path}`,
-                path,
-                rootDir: root,
-                name: fields.name || folderName,
-                description: fields.description || 'Local Agency Agents capability',
-                recommended: Boolean(isRecommended),
-                source: 'Agency Agents · this computer'
-              });
-            } catch { /* Skip unreadable or unsafe links. */ }
-          }
-        }
-      };
-      visit(root);
-    } catch { /* Skip unreadable directory */ }
-  }
-  return found.sort((a, b) => Number(b.recommended) - Number(a.recommended) || a.name.localeCompare(b.name));
-}
-function agencySkillSource(sourceId) {
-  if (typeof sourceId !== 'string' || !sourceId.startsWith('agency:')) return null;
-  return agencySkillsCatalog().find(skill => skill.sourceId === sourceId) || null;
-}
-function skillStoragePath(id) {
-  if (!validSkillId(id)) throw skillImportError('Skill ID must contain 1–100 letters, digits, underscores, or hyphens.');
-  const file = resolve(SKILLS_DIR, `${id}.json`);
-  if (dirname(file) !== resolve(SKILLS_DIR)) throw skillImportError('Invalid skill storage destination.');
-  return file;
-}
-function parseImportedSkillJson(content, fallbackId) {
-  let parsed;
-  try { parsed = JSON.parse(content); }
-  catch { throw skillImportError('The skill file must contain a valid JSON object.'); }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw skillImportError('The skill file must contain a JSON object.');
-  const id = Object.hasOwn(parsed, 'id') ? parsed.id : fallbackId;
-  skillStoragePath(id);
-  if (typeof parsed.systemPrompt !== 'string' || !parsed.systemPrompt.trim()) throw skillImportError('Skill instructions must be a non-empty systemPrompt string.');
-  const normalized = { id, systemPrompt: parsed.systemPrompt };
-  for (const field of ['name', 'description', 'category', 'preferredModel', 'mode']) {
-    if (Object.hasOwn(parsed, field)) {
-      if (typeof parsed[field] !== 'string') throw skillImportError(`Skill ${field} must be text.`);
-      normalized[field] = parsed[field];
-    }
-  }
-  normalized.name ||= id;
-  return normalized;
-}
-function inspectedSkillRecord(skill) {
-  const integrity = canonicalSkillIntegrity(skill);
-  return {
-    ...skill,
-    ...integrity.safety,
-    status: integrity.safety.blockingFlags.length ? 'blocked' : 'pending_review',
-    integrityVersion: 1,
-    contentHash: integrity.digest,
-    inspectionDigest: integrity.digest,
-    bundleFiles: integrity.files,
-    bundleSize: integrity.files.length
-  };
+const {
+  inspectedSkillRecord,
+  parseImportedSkillJson,
+  readSkillFileSecure,
+  sameSkillFileIdentity,
+  skillFileIdentity,
+  skillStoragePath
+} = createSkillDrawer({ skillsDirectory: SKILLS_DIR });
+function writeSkillFileSecure(file, content, { expectedIdentity = null, exclusive = false } = {}) {
+  atomicReplaceFile(file, content, { expectedIdentity, exclusive });
 }
 function writeInspectedSkill(skill) {
   const inspected = inspectedSkillRecord(skill);
@@ -2598,24 +2392,6 @@ function writeInspectedSkill(skill) {
   try { writeSkillFileSecure(file, `${JSON.stringify(inspected, null, 2)}\n`, { expectedIdentity: existingRecord?.identity || null, exclusive: !existingRecord }); }
   catch { throw skillImportError('The inspected skill could not be saved locally.'); }
   return inspected;
-}
-function skillFileIdentity(stat) { return { dev: String(stat.dev), ino: String(stat.ino) }; }
-function sameSkillFileIdentity(stat, expected) { return Boolean(expected) && String(stat.dev) === String(expected.dev) && String(stat.ino) === String(expected.ino); }
-function readSkillFileSecure(file, { maxBytes = Infinity } = {}) {
-  const before = lstatSync(file);
-  if (!before.isFile()) throw new Error('Skill storage entry is not a regular file.');
-  const descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
-  try {
-    const stat = fstatSync(descriptor);
-    if (!stat.isFile() || !sameSkillFileIdentity(stat, skillFileIdentity(before))) throw new Error('Skill storage entry changed or is not a regular file.');
-    if (Number(stat.size) > maxBytes) throw skillImportError('Stored skill package exceeds the local safety limit.', 409);
-    const bytes = readFileSync(descriptor);
-    if (bytes.length > maxBytes) throw skillImportError('Stored skill package exceeds the local safety limit.', 409);
-    return { content: bytes.toString('utf8'), identity: skillFileIdentity(stat) };
-  } finally { closeSync(descriptor); }
-}
-function writeSkillFileSecure(file, content, { expectedIdentity = null, exclusive = false } = {}) {
-  atomicReplaceFile(file, content, { expectedIdentity, exclusive });
 }
 function respondToSkillImportError(res, error) {
   return res.status(error.skillImportStatus || 422).json({ error: error.skillImportStatus ? error.message : 'Could not inspect this skill package. Check its source and try again.' });
