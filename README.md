@@ -29,6 +29,9 @@ Code agents use an isolated Git worktree, and Orbit never pushes, merges, or del
 - Connect a local Git repository and optionally inspect a private GitHub repository, including commits and open pull requests.
 - Run Codex, Claude, Ollama, Gemini, or xAI Grok. Codex, Claude, and Grok code runs happen in `orbit/<run-id>` worktrees and finish in review. Grok can also plan and review.
 - Route simple local changes to Ollama and flag larger local tasks for a stronger model.
+- Report accepted, discarded and failed code runs per provider, model and skill at `GET /api/metrics/models`. Automatic routing does not use these numbers yet.
+- Warn in the run result when a local coding run changes a file that another run also holds.
+- Let other agents read projects, recent runs and model metrics through a read-only MCP server.
 - Compare two or three available models in parallel.
 - Use reusable project workflows for focused implementation, verification repair,
   launch-readiness evidence, safe skill review, and bounded model comparisons.
@@ -83,6 +86,31 @@ For a production-style local run:
 npm run build
 npm start
 ```
+
+## Use Orbit from other agents (MCP)
+
+With Orbit running, register the read-only MCP server in your agent. For Claude Code:
+
+```bash
+claude mcp add orbit -- node /absolute/path/to/orbit-agentic-os/scripts/orbit-mcp.mjs
+```
+
+Set `ORBIT_PORT` if Orbit does not use port 8787. Tools list projects and recent
+runs and report outcomes per model. They cannot start, approve or merge anything.
+What they return, including project names and task titles, goes to the agent's
+model provider.
+
+## Code layout
+
+| Area | Files |
+| --- | --- |
+| Local API, agent processes, worktrees, persistence | `server.mjs` |
+| Dependency approval | `dependency-review.mjs` |
+| Merge, previews | `run-merge-routes.mjs`, `preview-routes.mjs` |
+| Connections, Telegram | `connection-routes.mjs`, `telegram-bot.mjs` |
+| Skills | `skill-routes.mjs`, `skill-sources.mjs`, `skill-runtime.mjs` |
+| Text generation, run metrics, MCP | `text-generation.mjs`, `run-metrics.mjs`, `scripts/orbit-mcp.mjs` |
+| React app | `src/main.jsx`, with screens and dialogs in the other `src/*.jsx` files |
 
 ## Connect a repository
 
@@ -253,9 +281,9 @@ Orbit does not overwrite a live checkout to force a merge.
 Run these checks after changes:
 
 ```bash
-node --check server.mjs
-npm run build
-curl http://127.0.0.1:8787/api/health
+npm run security:check
+npm test          # builds the app, then runs the test suite
+curl http://127.0.0.1:8787/api/health   # with Orbit running
 ```
 
 The API is bound to `127.0.0.1`; it is not exposed to your LAN by default.

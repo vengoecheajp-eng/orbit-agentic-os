@@ -140,7 +140,7 @@ describe('Settings and review draft regressions', () => {
       expect(await page.evaluate(() => Boolean(document.activeElement?.closest('.skill-review-modal')))).toBe(true);
       await page.keyboard.press('Escape');
       await expect.poll(() => review.count()).toBe(0);
-      expect(await page.getByRole('heading', { name: 'Reviewed capabilities for your agents.', exact: true }).isVisible()).toBe(true);
+      expect(await page.getByRole('heading', { name: 'Extra instructions you checked first.', exact: true }).isVisible()).toBe(true);
       expect(state.unexpectedWrites).toEqual([]);
     } finally { await browser.close(); }
   }, 30000);

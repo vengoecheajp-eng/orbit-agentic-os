@@ -81,6 +81,53 @@ export function safeDependencyRelativePath(path) {
   return value;
 }
 
+const PROJECT_SETUP_RULES = Object.freeze({
+  npm: { folder: 'node_modules' },
+  python: { folder: '.venv' },
+  composer: { folder: 'vendor', lockfile: 'composer.lock' },
+  hex: { folder: 'deps', lockfile: 'mix.lock' },
+  pub: { folder: '.dart_tool', lockfile: 'pubspec.lock' },
+  // These download into a shared cache, not a project folder. The install
+  // command only fetches. It does not build the packages.
+  cargo: { memory: true, fetchesOnly: true, lockfile: 'Cargo.lock' },
+  go: { memory: true, fetchesOnly: true, lockfile: 'go.sum' },
+  // These can run package code while installing. Orbit asks once and remembers
+  // the yes. There is no silent safe install for them.
+  ruby: { memory: true, runsCode: true, lockfile: 'Gemfile.lock' },
+  nuget: { memory: true, runsCode: true, lockfile: 'packages.lock.json' },
+  swift: { memory: true, runsCode: true, lockfile: 'Package.resolved' },
+  // Java has no separate lockfile, so the pom itself is the list. Gradle uses
+  // its lock when present, and the build file when it is not.
+  maven: { memory: true, runsCode: true, lockfile: 'pom.xml' },
+  gradle: { memory: true, runsCode: true, lockfiles: ['gradle.lockfile', 'buildscript-gradle.lockfile', 'build.gradle', 'build.gradle.kts'] }
+});
+
+export function projectSetupRule(ecosystem) {
+  return PROJECT_SETUP_RULES[ecosystem] || null;
+}
+
+export function setupLockNames(rule) {
+  if (!rule) return [];
+  if (Array.isArray(rule.lockfiles) && rule.lockfiles.length) return rule.lockfiles;
+  return rule.lockfile ? [rule.lockfile] : [];
+}
+
+export function setupMemoryKey(ecosystem, directory, lockText) {
+  const folder = String(directory || '.').replaceAll('\\', '/').replace(/^\.\//, '') || '.';
+  const lock = createHash('sha256').update(String(lockText ?? '')).digest('hex').slice(0, 16);
+  return `${ecosystem}:${folder}:${lock}`;
+}
+
+export function rememberedSetup(memory, key) {
+  return Boolean(key && memory && Object.prototype.hasOwnProperty.call(memory, key));
+}
+
+export function rememberSetup(memory, key, at) {
+  const next = { ...(memory && typeof memory === 'object' ? memory : {}) };
+  if (key) next[key] = at || new Date().toISOString();
+  return next;
+}
+
 export function summarizeInstallError(output) {
   const lines = String(output || '').split('\n').map(line => line.replace(/^npm (error|ERR!)\s*/i, '').trim()).filter(Boolean);
   const useful = lines.filter(line => !/complete log of this run|^A complete log|^\s*at /i.test(line));
