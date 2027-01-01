@@ -35,6 +35,16 @@ export function plainProgress(run = {}) {
   if (state === 'completed') return { index: 4, tone: 'done' };
   return { index: 1, tone: 'watch' };
 }
+
+export function nextMove(run = {}) {
+  const moves = {
+    answer: { does: 'answer', en: 'Answer the helper', es: 'Respóndele al ayudante' },
+    look: { does: 'look', en: 'Look at what failed', es: 'Mira lo que no pasó' },
+    accept: { does: 'decide', en: 'You decide', es: 'Tú decides' },
+    resume: { does: 'resume', en: 'Continue', es: 'Seguir' }
+  };
+  return moves[plainProgress(run).tone] || null;
+}
 export function runTime(run) {
   return Math.max(0, ...['updatedAt', 'finishedAt', 'createdAt'].map(key => Date.parse(run[key]) || 0));
 }

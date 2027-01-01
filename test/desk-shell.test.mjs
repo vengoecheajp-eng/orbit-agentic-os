@@ -1,0 +1,11 @@
+import { describe, expect, it } from 'vitest';
+import { folderOpenPlan } from '../desk-shell.mjs';
+
+describe('opening a folder on this computer', () => {
+  it('uses Explorer on Windows and a file manager on Linux, and refuses a broken path', () => {
+    expect(folderOpenPlan('win32', 'C:\\Projects\\toy')).toEqual({ command: 'explorer.exe', args: ['C:\\Projects\\toy'], method: 'Explorer' });
+    expect(folderOpenPlan('linux', '/home/me/toy').command).toBe('xdg-open');
+    expect(folderOpenPlan('darwin', '/Users/me/toy')).toBeNull();
+    expect(folderOpenPlan('win32', 'C:\\bad\npath')).toBeNull();
+  });
+});

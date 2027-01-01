@@ -31,13 +31,14 @@ import { fileExtension, githubContentPath, githubRawSkillLocation, githubReposit
 import { isDirectReviewProvider, reviewMode } from './review-choice.mjs';
 import { createReviewPack } from './review-pack.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
-import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
+import { evaluationSummary, evaluationVerdict, boardVerdict, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
 import { customIndexEcosystems, declaresDependencies, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, expectedInstallLockfiles, hasDependencyChanges, installStepSignature, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, publicNpmRegistry, registryDisplay, safeDependencyRelativePath, summarizeInstallError } from './dependency-gate.mjs';
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
 import { actionsReport } from './github-actions.mjs';
+import { folderOpenPlan } from './desk-shell.mjs';
 import { generateFallbackConciergeReply } from './concierge-card.mjs';
 import { normalizeProjectTasks, projectTaskDetail, readProjectSourceGraph } from './project-desk.mjs';
 import { buildTaskGraph, normalizeClaimPaths } from './task-graph.mjs';
@@ -4375,10 +4376,11 @@ app.get('/api/projects/:id/evaluations', (req, res) => {
   const evaluations = [...groups.values()].map(group => ({
     ...group,
     summary: evaluationSummary(group.runs),
+    verdict: evaluationVerdict(group.runs),
     runs: group.runs.map(run => ({ id: run.id, provider: run.provider, model: run.model, status: run.status, gateStatus: run.gateStatus, changedFiles: run.changedFiles || [], estimatedCostUsd: run.estimatedCostUsd || 0 }))
   })).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   const board = reliabilityBoard(evaluations.flatMap(group => group.runs));
-  res.json({ ok: true, board, evaluations: evaluations.slice(0, 12) });
+  res.json({ ok: true, board, boardVerdict: boardVerdict(board), evaluations: evaluations.slice(0, 12) });
 });
 app.get('/api/projects/:id/summary-brief', (req, res) => {
   const project = readProjects().find(item => item.id === req.params.id);
@@ -5044,7 +5046,15 @@ app.post('/api/runs/:id/open-terminal', (req, res) => {
     : (project?.repoPath && existsSync(project.repoPath))
       ? project.repoPath
       : ROOT;
-  if (process.platform !== 'darwin') return res.status(422).json({ error: `Opening a terminal window is available on macOS. Open a terminal in: ${targetPath}`, path: targetPath });
+  if (process.platform !== 'darwin') {
+    if (mode === 'agent') return res.status(422).json({ error: 'Interactive Terminal chat is available on macOS. Use Orbit chat on this computer.', path: targetPath });
+    const plan = folderOpenPlan(process.platform, targetPath);
+    if (!plan) return res.status(422).json({ error: `Open this folder yourself: ${targetPath}`, path: targetPath });
+    const child = spawn(plan.command, plan.args, { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+    return res.json({ ok: true, targetPath, mode, method: plan.method });
+  }
 
   try {
     const sanitizedPath = targetPath.replace(/[`$\\";&|<>\n\r]/g, '');
