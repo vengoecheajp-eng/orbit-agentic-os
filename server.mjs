@@ -57,6 +57,9 @@ import { calculateRealProgress, createHomeCards } from './home-cards.mjs';
 import { createMergePicture } from './merge-picture.mjs';
 import { strictRunId } from './run-id.mjs';
 import { DEPENDENCY_RULE, DIRECT_AGENT_MAX_TURNS, createPromptCard, parseLocalJson } from './prompt-card.mjs';
+import { createMergePhoto } from './merge-photo.mjs';
+import { validStoredHeadRef } from './head-ref.mjs';
+import { createLooseFiles } from './loose-files.mjs';
 import { sanitizeGeneratedSvg } from './svg-safety.mjs';
 import { escapeTwiml, validTwilioSignature } from './phone-guard.mjs';
 import { WHATSAPP_WEBHOOK_PATHS, allowedOrigins, configuredPublicOrigin, localAuthority, localPorts, publicRequestKind } from './front-door.mjs';
@@ -212,52 +215,7 @@ const {
   reviewEvidenceIdentity,
   reviewManifestForTree
 } = createReviewPack({ dataDirectory: DATA, readRepositoryFile, editableSourcePath });
-function mergePathExcluded(path, excludedPaths) {
-  if (path.split('/').some(part => ORBIT_LINK_NAMES.includes(part))) return true;
-  return excludedPaths.some(excluded => path === excluded || path.startsWith(`${excluded}/`));
-}
-function snapshotWorktreeTree(directory, headCommit, excludedPaths = []) {
-  const status = reviewStatus(directory, headCommit);
-  if (status.invalidPathCount) throw new Error('The isolated worktree contains a path that Orbit cannot safely snapshot.');
-  const paths = [...new Set(status.entries.flatMap(entry => [entry.path, entry.originalPath]).filter(Boolean))].sort();
-  if (paths.length > 1_000) throw new Error('The isolated worktree exceeds Orbit\'s 1,000-path merge safety limit. Split the change into smaller reviewed runs.');
-  const temporaryDirectory = mkdtempSync(join(DATA, 'merge-index-'));
-  const indexFile = join(temporaryDirectory, 'index');
-  const indexEnvironment = { GIT_INDEX_FILE: indexFile };
-  const included = [];
-  try {
-    const initialized = reviewGit(directory, ['read-tree', headCommit], { env: indexEnvironment });
-    if (initialized.status !== 0 || initialized.error) throw new Error('Orbit could not initialize the isolated merge snapshot.');
-    for (const path of paths) {
-      if (mergePathExcluded(path, excludedPaths)) continue;
-      if (!editableSourcePath(path)) throw new Error(`The isolated worktree contains a protected or unsupported merge path: ${path}`);
-      const absolute = join(directory, path);
-      let stat;
-      try { stat = lstatSync(absolute); }
-      catch (error) {
-        if (error?.code !== 'ENOENT') throw error;
-        const removed = reviewGit(directory, ['update-index', '--force-remove', '--', path], { env: indexEnvironment });
-        if (removed.status !== 0 || removed.error) throw new Error(`Orbit could not record the reviewed deletion of ${path}.`);
-        included.push(path);
-        continue;
-      }
-      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`The isolated worktree contains an unsupported filesystem entry: ${path}`);
-      const object = reviewGit(directory, ['hash-object', '-w', '--no-filters', '--', path]);
-      const objectId = object.stdout.trim();
-      if (object.status !== 0 || object.error || !/^[0-9a-f]{40,64}$/i.test(objectId)) throw new Error(`Orbit could not snapshot the exact bytes of ${path}.`);
-      const mode = stat.mode & 0o111 ? '100755' : '100644';
-      const updated = reviewGit(directory, ['update-index', '--add', '--cacheinfo', `${mode},${objectId},${path}`], { env: indexEnvironment });
-      if (updated.status !== 0 || updated.error) throw new Error(`Orbit could not add ${path} to the isolated merge snapshot.`);
-      included.push(path);
-    }
-    const written = reviewGit(directory, ['write-tree'], { env: indexEnvironment });
-    const tree = written.stdout.trim();
-    if (written.status !== 0 || written.error || !/^[0-9a-f]{40,64}$/i.test(tree)) throw new Error('Orbit could not write the isolated merge snapshot.');
-    return { tree, paths: included };
-  } finally {
-    rmSync(temporaryDirectory, { recursive: true, force: true });
-  }
-}
+const { snapshotWorktreeTree } = createMergePhoto({ dataDirectory: DATA, reviewGit, reviewStatus });
 const { requiredReviewEligibility, reviewEvidenceForRun } = createReviewLetter({
   REVIEW_PATH_LIMIT,
   capturedReviewPatch,
@@ -500,14 +458,7 @@ function persistedExecutionEntry(run) {
     safeWithoutChild: false
   };
 }
-function validStoredHeadRef(ref) {
-  const literal = String(ref || '');
-  return /^refs\/heads\/[A-Za-z0-9][A-Za-z0-9._\/-]{0,240}$/.test(literal)
-    && !literal.includes('..')
-    && !literal.includes('@{')
-    && !literal.endsWith('.')
-    && !literal.endsWith('/');
-}
+const { untrackedPaths } = createLooseFiles({ restrictedExecutionEnv });
 function reconcileMergeIntent(run) {
   const intent = run?.mergeIntent;
   if (!intent) return false;
@@ -2633,32 +2584,6 @@ function getProjectMemoryContext(project) {
 }
 
 const GATE_SLOW_TIMEOUT = Number(process.env.ORBIT_GATE_SLOW_TIMEOUT_MS || 900000);
-function untrackedPaths(directory) {
-  const result = spawnSync('git', [
-    '--no-replace-objects',
-    '-c', 'core.hooksPath=/dev/null',
-    '-c', 'core.fsmonitor=false',
-    '-c', 'core.untrackedCache=false',
-    '-C', directory,
-    'ls-files', '--others', '--exclude-standard', '-z'
-  ], {
-    encoding: null,
-    maxBuffer: 64 * 1024 * 1024,
-    env: { ...restrictedExecutionEnv(), GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' }
-  });
-  if (result.status !== 0) throw new Error(Buffer.from(result.stderr || '').toString('utf8').trim() || 'Could not inspect build artifacts safely.');
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  const paths = new Set();
-  let start = 0;
-  const output = Buffer.from(result.stdout || '');
-  for (let index = 0; index < output.length; index += 1) {
-    if (output[index] !== 0) continue;
-    if (index > start) paths.add(decoder.decode(output.subarray(start, index)));
-    start = index + 1;
-  }
-  if (start < output.length) paths.add(decoder.decode(output.subarray(start)));
-  return paths;
-}
 async function runCheckStep(step, directory, env, timeout, execution = null) {
   const command = stepLabel(step);
   if (!stepToolAvailable(step, directory)) return { command, status: 'skipped', note: `${step.command} is not installed` };
