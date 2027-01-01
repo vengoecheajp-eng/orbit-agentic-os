@@ -72,3 +72,18 @@ export function installInvocation(directory, mode = 'frozen', options = {}) {
 export function declaresDependencies(manifest) {
   return DEPENDENCY_SECTIONS.some(name => manifest?.[name] && Object.keys(manifest[name]).length > 0);
 }
+
+export function safeDependencyRelativePath(path) {
+  const value = String(path || '').replaceAll('\\', '/');
+  if (!value || value.startsWith('/') || value.split('/').some(part => !part || part === '.' || part === '..') || /[\u0000-\u001f\u007f]/u.test(value)) {
+    throw new Error(`Orbit cannot safely inspect dependency path ${JSON.stringify(value)}.`);
+  }
+  return value;
+}
+
+export function summarizeInstallError(output) {
+  const lines = String(output || '').split('\n').map(line => line.replace(/^npm (error|ERR!)\s*/i, '').trim()).filter(Boolean);
+  const useful = lines.filter(line => !/complete log of this run|^A complete log|^\s*at /i.test(line));
+  const flagged = useful.filter(line => /error|not found|404|ENOENT|E\d{3}|could not|failed|missing/i.test(line));
+  return (flagged.length ? flagged : useful).slice(0, 3).join(' · ').slice(0, 400) || 'The package manager exited with an error.';
+}
