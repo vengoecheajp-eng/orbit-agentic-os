@@ -108,6 +108,7 @@ model provider.
 | Dependency approval | `dependency-review.mjs` |
 | Merge, previews | `run-merge-routes.mjs`, `preview-routes.mjs` |
 | Project API | `project-routes.mjs` |
+| Lost agent connection | `connection-watch.mjs` |
 | Task board cards from Telegram/WhatsApp | `trigger-cards.mjs` |
 | Starting runs, planning runs | `run-start-routes.mjs`, `plan-launchers.mjs` |
 | Connections, Telegram | `connection-routes.mjs`, `telegram-bot.mjs` |

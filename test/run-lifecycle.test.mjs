@@ -98,6 +98,8 @@ if (process.argv.includes('login') && process.argv.includes('status')) {
 }
 const write = value => appendFileSync(log, value + '\\n');
 write('START ' + process.pid);
+const offline = process.argv.some(value => value.includes('Simulate a lost connection'));
+if (offline) setInterval(() => process.stdout.write('{"type":"error","message":"Reconnecting... waiting for network (Connection failed: error sending request)"}\\n'), 100);
 let stopping = false;
 const stop = signal => {
   if (stopping) return;
@@ -116,7 +118,8 @@ setTimeout(() => { write('TIMEOUT ' + process.pid); process.exit(0); }, 12000);
     NODE_ENV: 'test',
     CODEX_BIN: fakeAgent,
     ORBIT_GATE_COMMAND_TIMEOUT_MS: '10000',
-    ORBIT_GATE_SLOW_TIMEOUT_MS: '10000'
+    ORBIT_GATE_SLOW_TIMEOUT_MS: '10000',
+    ORBIT_CONNECTION_GRACE_MS: '600'
   });
 }, 20_000);
 
@@ -128,6 +131,15 @@ afterAll(async () => {
 }, 20_000);
 
 describe('durable run lifecycle ownership', () => {
+  it('stops an agent that cannot reach its model and says so', async () => {
+    const repo = makeRepository('offline-repo', { 'README.md': '# Offline fixture\n' });
+    const project = await createProject('Offline agent fixture', repo);
+    const started = await post('/api/runs', { projectId: project.id, provider: 'codex', executionMode: 'code', prompt: 'Simulate a lost connection.', allowConcurrent: true });
+    expect(started.response.status, JSON.stringify(started.body)).toBe(202);
+    const run = await waitForRun(orbit.base, started.body.id, item => item.status === 'failed', WAIT);
+    expect(run.error).toContain('No connection');
+  }, 20_000);
+
   it('terminates the previous agent before replacement and Stop owns the replacement', async () => {
     const repo = makeRepository('switch-repo', { 'README.md': '# Lifecycle fixture\n' });
     const project = await createProject('Switch lifecycle fixture', repo);
