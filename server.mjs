@@ -27,7 +27,7 @@ import { MAX_SKILL_BUNDLE_BYTES, MAX_SKILL_BUNDLE_FILES, canonicalSkillIntegrity
 import { fileExtension, githubContentPath, githubRawSkillLocation, githubRepositoryFromUrl, skillCandidateScore } from './skill-source.mjs';
 import { isDirectReviewProvider, reviewMode } from './review-choice.mjs';
 import { createReviewPack } from './review-pack.mjs';
-import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
+import { cleanupPersistedNativeSkillRuntime, inspectPersistedNativeSkillRuntime, mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, evaluationVerdict, boardVerdict, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { blueprintPrompt, blueprintTasks, createLocalRepoFactory, normalizeBlueprint, parseModelJson, slugify, templateBlueprint } from './foundry.mjs';
 import { customIndexEcosystems, declaresDependencies, dependencySnapshotsOnlyLockfilesChanged, expectedInstallLockfiles, hasDependencyChanges, installStepSignature, lockInstallStepsToReviewedSources, projectSetupRule, publicNpmRegistry, registryDisplay, rememberSetup, rememberedSetup, setupLockNames, setupMemoryKey, summarizeInstallError } from './dependency-gate.mjs';
