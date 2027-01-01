@@ -428,15 +428,18 @@ export function RunMonitor({ run, providers = [], onClose, onOpenRun = null, onO
               </button>}
             </div>
           </div>
-          <BeginnerPath run={run} onMove={kind => {
-            if (kind === 'packages') { onOpenPackages?.(); return; }
-            const target = kind === 'answer' ? 'orbit-answer' : kind === 'decide' ? 'orbit-decide' : kind === 'look' ? 'orbit-look' : '';
-            if (target) document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            if (kind === 'answer') document.querySelector('#orbit-answer textarea')?.focus();
-            if (kind === 'resume') continueRun();
-          }}/>
-          <GithubLight projectId={run.projectId} head={run.verification?.headCommit || ''} onStarted={() => setTerminalNotice(localeText('The helper is starting on a copy. Your project is not changed yet.', 'El ayudante empieza en una copia. Tu proyecto todavía no cambia.'))}/>
-          <p className="helper-story">{helperStory(run)}</p>
+          {/* The console needs the height that these explanations take. */}
+          {viewMode !== 'terminal' && <>
+            <BeginnerPath run={run} onMove={kind => {
+              if (kind === 'packages') { onOpenPackages?.(); return; }
+              const target = kind === 'answer' ? 'orbit-answer' : kind === 'decide' ? 'orbit-decide' : kind === 'look' ? 'orbit-look' : '';
+              if (target) document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              if (kind === 'answer') document.querySelector('#orbit-answer textarea')?.focus();
+              if (kind === 'resume') continueRun();
+            }}/>
+            <GithubLight projectId={run.projectId} head={run.verification?.headCommit || ''} onStarted={() => setTerminalNotice(localeText('The helper is starting on a copy. Your project is not changed yet.', 'El ayudante empieza en una copia. Tu proyecto todavía no cambia.'))}/>
+            <p className="helper-story">{helperStory(run)}</p>
+          </>}
           {run.interrupted && <button className="new-button" type="button" onClick={continueRun}>{localeText('Continue from the same copy', 'Seguir desde la misma copia')}</button>}
           {run.pipeline && run.pipelineStages && (
             <div className="pipeline-monitor-banner">
