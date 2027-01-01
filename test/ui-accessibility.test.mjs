@@ -1,10 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const source = readFileSync(resolve(root, 'src/main.jsx'), 'utf8');
+const source = readdirSync(resolve(root, 'src')).filter(file => file.endsWith('.jsx')).sort().map(file => readFileSync(resolve(root, 'src', file), 'utf8')).join('\n');
 const styles = readFileSync(resolve(root, 'src/styles.css'), 'utf8');
 
 describe('Orbit UI accessibility guardrails', () => {
