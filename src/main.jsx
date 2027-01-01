@@ -1002,7 +1002,7 @@ function DependencyReview({ item, onDecided }) {
     </div>
     {plans.length > 0 && <ul className="dependency-review">
       {plans.map(plan => <li key={`${plan.ecosystem}-${plan.directory}`} className="dependency-entry">
-        <div className="dependency-entry-head"><strong>{plan.ecosystem}</strong><code>{plan.command}</code><span className="dependency-section">{plan.directory}</span></div>
+        <div className="dependency-entry-head"><strong>{{ npm: 'JavaScript', python: 'Python', composer: 'PHP', hex: 'Elixir', pub: 'Dart', cargo: 'Rust', go: 'Go', ruby: 'Ruby', nuget: '.NET', maven: 'Java', gradle: 'Gradle', swift: 'Swift' }[plan.ecosystem] || plan.ecosystem}</strong><code>{plan.command}</code><span className="dependency-section">{plan.directory}</span></div>
         {plan.manualRegistry && <p className="dependency-note danger">{localeText('This list points to a private store. Orbit will not install it. Do it by hand.', 'Esta lista apunta a una tienda privada. Orbit no la instala. Hazlo a mano.')}</p>}
       </li>)}
     </ul>}
