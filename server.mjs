@@ -33,7 +33,7 @@ import { createReviewPack } from './review-pack.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, evaluationVerdict, boardVerdict, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
-import { customIndexEcosystems, declaresDependencies, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, expectedInstallLockfiles, hasDependencyChanges, installStepSignature, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, projectSetupRule, publicNpmRegistry, registryDisplay, rememberSetup, rememberedSetup, safeDependencyRelativePath, setupMemoryKey, summarizeInstallError } from './dependency-gate.mjs';
+import { customIndexEcosystems, declaresDependencies, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, expectedInstallLockfiles, hasDependencyChanges, installStepSignature, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, projectSetupRule, publicNpmRegistry, registryDisplay, rememberSetup, rememberedSetup, safeDependencyRelativePath, setupLockNames, setupMemoryKey, summarizeInstallError } from './dependency-gate.mjs';
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
@@ -1410,8 +1410,9 @@ function projectDependencySetupPlans(project) {
     const relativeDirectory = relative(project.repoPath, directory) || '.';
     let memoryKey = '';
     if (setup.memory) {
-      if (!setup.lockfile || !existsSync(join(directory, setup.lockfile))) continue;
-      memoryKey = setupMemoryKey(ecosystem, relativeDirectory, readFileSync(join(directory, setup.lockfile)));
+      const lockName = setupLockNames(setup).find(name => existsSync(join(directory, name)));
+      if (!lockName) continue;
+      memoryKey = setupMemoryKey(ecosystem, relativeDirectory, readFileSync(join(directory, lockName)));
       if (rememberedSetup(readSetupMemory(project), memoryKey)) continue;
     } else {
       if (pathEntryExists(join(directory, setup.folder)) || !gitIgnores(directory, setup.folder)) continue;

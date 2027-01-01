@@ -602,7 +602,7 @@ export const ECOSYSTEMS = {
     lockfiles: ['gradle.lockfile', 'buildscript-gradle.lockfile'],
     // The wrapper properties decide which Gradle binary is downloaded and run.
     config: ['gradle/wrapper/gradle-wrapper.properties', 'gradle.properties', 'init.gradle'],
-    install: null,
+    install: directory => [{ command: gradleCommand(directory), args: ['--no-daemon', '-q', 'dependencies'], env: {} }],
     toolFor: gradleCommand,
     checks: directory => [{ kind: 'build', command: gradleCommand(directory), args: ['--no-daemon', '-q', 'assemble'] }, { kind: 'test', command: gradleCommand(directory), args: ['--no-daemon', '-q', 'test'] }],
     slow: true,

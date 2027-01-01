@@ -95,11 +95,21 @@ const PROJECT_SETUP_RULES = Object.freeze({
   // the yes. There is no silent safe install for them.
   ruby: { memory: true, runsCode: true, lockfile: 'Gemfile.lock' },
   nuget: { memory: true, runsCode: true, lockfile: 'packages.lock.json' },
-  swift: { memory: true, runsCode: true, lockfile: 'Package.resolved' }
+  swift: { memory: true, runsCode: true, lockfile: 'Package.resolved' },
+  // Java has no separate lockfile, so the pom itself is the list. Gradle uses
+  // its lock when present, and the build file when it is not.
+  maven: { memory: true, runsCode: true, lockfile: 'pom.xml' },
+  gradle: { memory: true, runsCode: true, lockfiles: ['gradle.lockfile', 'buildscript-gradle.lockfile', 'build.gradle', 'build.gradle.kts'] }
 });
 
 export function projectSetupRule(ecosystem) {
   return PROJECT_SETUP_RULES[ecosystem] || null;
+}
+
+export function setupLockNames(rule) {
+  if (!rule) return [];
+  if (Array.isArray(rule.lockfiles) && rule.lockfiles.length) return rule.lockfiles;
+  return rule.lockfile ? [rule.lockfile] : [];
 }
 
 export function setupMemoryKey(ecosystem, directory, lockText) {
