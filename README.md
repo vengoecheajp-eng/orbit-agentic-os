@@ -107,6 +107,8 @@ model provider.
 | Local API, agent processes, worktrees, persistence | `server.mjs` |
 | Dependency approval | `dependency-review.mjs` |
 | Merge, previews | `run-merge-routes.mjs`, `preview-routes.mjs` |
+| Project API | `project-routes.mjs` |
+| Starting runs, planning runs | `run-start-routes.mjs`, `plan-launchers.mjs` |
 | Connections, Telegram | `connection-routes.mjs`, `telegram-bot.mjs` |
 | Skills | `skill-routes.mjs`, `skill-sources.mjs`, `skill-runtime.mjs` |
 | Text generation, run metrics, MCP | `text-generation.mjs`, `run-metrics.mjs`, `scripts/orbit-mcp.mjs` |
