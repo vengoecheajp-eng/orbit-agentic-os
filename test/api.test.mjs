@@ -36,13 +36,14 @@ describe('Orbit local control plane', () => {
     const response = await fetch(`${base}/api/health`);
     expect(response.ok).toBe(true);
     const body = await response.json();
-    const cloud = body.providers.filter(provider => ['groq', 'mistral', 'xai'].includes(provider.id));
-    expect(cloud.map(provider => provider.id)).toEqual(['groq', 'mistral', 'xai']);
+    const cloud = body.providers.filter(provider => ['groq', 'mistral', 'xai', 'nvidia'].includes(provider.id));
+    expect(cloud.map(provider => provider.id)).toEqual(['groq', 'mistral', 'xai', 'nvidia']);
     expect(cloud.every(provider => provider.mode === 'write')).toBe(true);
     const serialized = JSON.stringify(body);
     expect(serialized).not.toContain('GROQ_API_KEY');
     expect(serialized).not.toContain('MISTRAL_API_KEY');
     expect(serialized).not.toContain('XAI_API_KEY');
+    expect(serialized).not.toContain('NVIDIA_API_KEY');
   });
 
   it('reports Telegram readiness without exposing its bot token', async () => {

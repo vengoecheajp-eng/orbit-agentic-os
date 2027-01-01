@@ -35,6 +35,54 @@ export function plainProgress(run = {}) {
   if (state === 'completed') return { index: 4, tone: 'done' };
   return { index: 1, tone: 'watch' };
 }
+
+export function nextMove(run = {}) {
+  if (run.status === 'awaiting_dependency_approval' || run.gateStatus === 'dependency_approval') {
+    return { does: 'packages', en: 'Look at the packages', es: 'Mira los paquetes' };
+  }
+  const moves = {
+    answer: { does: 'answer', en: 'Answer the helper', es: 'Respóndele al ayudante' },
+    look: { does: 'look', en: 'Look at what failed', es: 'Mira lo que no pasó' },
+    accept: { does: 'decide', en: 'You decide', es: 'Tú decides' },
+    resume: { does: 'resume', en: 'Continue', es: 'Seguir' }
+  };
+  return moves[plainProgress(run).tone] || null;
+}
+
+export function whoDecides(run = {}) {
+  if (run.status === 'awaiting_dependency_approval' || run.gateStatus === 'dependency_approval') {
+    return {
+      en: 'New packages are waiting. Nothing is installed until you say yes.',
+      es: 'Hay paquetes nuevos esperando. No se instala nada hasta que tú digas que sí.'
+    };
+  }
+  const tone = plainProgress(run).tone;
+  if (tone === 'accept') return {
+    en: 'The tests said yes. Now you decide. If you like it, add it. If not, throw it away.',
+    es: 'Las pruebas dijeron que sí. Ahora tú decides. Si te gusta, lo unes. Si no, lo tiras.'
+  };
+  if (tone === 'look') return {
+    en: 'The tests said no. Do not add this yet. Look at what failed.',
+    es: 'Las pruebas dijeron que no. Todavía no lo unas. Mira lo que no pasó.'
+  };
+  if (tone === 'answer') return {
+    en: 'The helper is asking you. The tests have not decided yet.',
+    es: 'El ayudante te está preguntando. Las pruebas todavía no deciden.'
+  };
+  return null;
+}
+
+export function packageDoorSentence(plans = []) {
+  const runsCode = plans.some(plan => plan && plan.requiresScriptsConsent);
+  if (runsCode) return {
+    en: 'Some of these can run code on your computer while they install. Say yes only if you trust them.',
+    es: 'Algunos de estos pueden correr código en tu computadora mientras se instalan. Di que sí solo si confías en ellos.'
+  };
+  return {
+    en: 'These only download. They do not run extra programs. Nothing happens until you say yes.',
+    es: 'Estos solo se descargan. No corren programas extra. No pasa nada hasta que tú digas que sí.'
+  };
+}
 export function runTime(run) {
   return Math.max(0, ...['updatedAt', 'finishedAt', 'createdAt'].map(key => Date.parse(run[key]) || 0));
 }
