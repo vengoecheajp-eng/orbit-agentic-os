@@ -31,7 +31,7 @@ describe('execution box', () => {
     process.env.ORBIT_SECRET = 'do-not-copy';
     process.env.HTTPS_PROXY = 'https://user:secret@proxy.example';
     process.env.OPENAI_API_KEY = 'openai-key';
-    process.env.ANTHROPIC_API_KEY = 'anthropic-key';
+    process.env.ANTHROPIC_API_KEY = 'dummy-secret';
     try {
       const { root, box } = boxFor();
       const env = box.restrictedExecutionEnv();
