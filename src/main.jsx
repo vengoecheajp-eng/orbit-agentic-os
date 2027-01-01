@@ -13,7 +13,8 @@ import './styles.css';
 import { modelAdvice } from '../model-policy.mjs';
 import { grokSeat } from '../helper-seat.mjs';
 import { OPEN_MODELS } from '../open-models.mjs';
-import { workState, needsDecision, isWorking, workTitle, runTime, sortWork, recentProjects, filterWork, plainProgress, nextMove } from './work-state.mjs';
+import { workState, needsDecision, isWorking, workTitle, runTime, sortWork, recentProjects, filterWork, plainProgress, nextMove, whoDecides } from './work-state.mjs';
+import { computerName } from '../desk-shell.mjs';
 import { costStory, plainRoute } from '../run-ledger.mjs';
 import { dictionaries, uiCopy, conciergeCopy } from './copy.jsx';
 
@@ -462,8 +463,10 @@ function BeginnerPath({ run, onMove }) {
     ['Checks run', 'Pasan las pruebas'],
     ['You decide', 'Tú decides']
   ];
+  const judge = whoDecides(run);
   return <div className="beginner-path" aria-label={localeText('Where this work is', 'En qué va este trabajo')}>
     <p>{beginnerNote(run)}</p>
+    {judge && <p className="beginner-judge">{localeText(judge.en, judge.es)}</p>}
     <ol>{stops.map(([english, spanish], index) => <li key={english} className={progress.index > index ? 'done' : progress.index === index ? 'now' : ''}>{index + 1}. {localeText(english, spanish)}</li>)}</ol>
     {move && <button className="new-button beginner-next" type="button" onClick={() => onMove?.(move.does)}>{localeText(move.en, move.es)}</button>}
   </div>;
@@ -3535,11 +3538,11 @@ function GenesisOnboardingModal({ onClose, refresh, language = 'en' }) {
 
   useEffect(() => {
     if (specs && chatMessages.length === 0) {
-      const isMac = specs.platform === 'darwin';
+      const computer = computerName(specs.platform);
       const hasLocalModel = specs.ollama?.models?.length > 0;
       const initialGreeting = hasLocalModel
-        ? fill(text.readyGreeting, { device: isMac ? 'Mac' : language === 'es' ? 'computadora' : 'computer', model: specs.ollama.activeModel })
-        : fill(text.noModelGreeting, { platform: isMac ? 'macOS' : specs.platform, ram: specs.ramGb, model: specs.recommendedModelLabel });
+        ? fill(text.readyGreeting, { device: localeText(computer.en, computer.es), model: specs.ollama.activeModel })
+        : fill(text.noModelGreeting, { platform: localeText(computer.en, computer.es), ram: specs.ramGb, model: specs.recommendedModelLabel });
 
       setChatMessages([{ role: 'assistant', content: initialGreeting }]);
     }
@@ -3619,7 +3622,7 @@ function GenesisOnboardingModal({ onClose, refresh, language = 'en' }) {
 
           {specs && (
             <div className="specs-bar">
-              <span className="specs-chip"><Cpu size={12}/> {specs.platform === 'darwin' ? 'Apple Silicon / macOS' : specs.platform}</span>
+              <span className="specs-chip"><Cpu size={12}/> {localeText(computerName(specs.platform).en, computerName(specs.platform).es)}</span>
               <span className="specs-chip"><Layers size={12}/> {specs.ramGb} GB RAM ({specs.cpus} CPUs)</span>
               <span className="specs-chip highlight">{text.suggested}: {specs.recommendedModel}</span>
               {specs.ollama?.running && (

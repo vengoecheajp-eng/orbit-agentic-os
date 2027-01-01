@@ -14,3 +14,10 @@ export function pageOpenPlan(platform, url) {
   if (platform === 'linux') return { command: 'xdg-open', args: [target], method: 'browser' };
   return null;
 }
+
+export function computerName(platform) {
+  if (platform === 'darwin') return { en: 'Mac', es: 'Mac' };
+  if (platform === 'win32') return { en: 'Windows', es: 'Windows' };
+  if (platform === 'linux') return { en: 'Linux', es: 'Linux' };
+  return { en: 'this computer', es: 'esta computadora' };
+}

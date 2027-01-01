@@ -45,6 +45,23 @@ export function nextMove(run = {}) {
   };
   return moves[plainProgress(run).tone] || null;
 }
+
+export function whoDecides(run = {}) {
+  const tone = plainProgress(run).tone;
+  if (tone === 'accept') return {
+    en: 'The tests said yes. Now you decide. If you like it, add it. If not, throw it away.',
+    es: 'Las pruebas dijeron que sí. Ahora tú decides. Si te gusta, lo unes. Si no, lo tiras.'
+  };
+  if (tone === 'look') return {
+    en: 'The tests said no. Do not add this yet. Look at what failed.',
+    es: 'Las pruebas dijeron que no. Todavía no lo unas. Mira lo que no pasó.'
+  };
+  if (tone === 'answer') return {
+    en: 'The helper is asking you. The tests have not decided yet.',
+    es: 'El ayudante te está preguntando. Las pruebas todavía no deciden.'
+  };
+  return null;
+}
 export function runTime(run) {
   return Math.max(0, ...['updatedAt', 'finishedAt', 'createdAt'].map(key => Date.parse(run[key]) || 0));
 }
