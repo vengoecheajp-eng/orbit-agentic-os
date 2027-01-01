@@ -54,6 +54,9 @@ import { createGateCard } from './gate-card.mjs';
 import { DEPENDENCY_FILE_MAX_BYTES, DEPENDENCY_TOTAL_MAX_BYTES, changedPaths, createDependencyReader, projectDirectoryFor } from './dependency-reader.mjs';
 import { createModelChoice } from './model-choice.mjs';
 import { calculateRealProgress, createHomeCards } from './home-cards.mjs';
+import { createMergePicture } from './merge-picture.mjs';
+import { strictRunId } from './run-id.mjs';
+import { DEPENDENCY_RULE, DIRECT_AGENT_MAX_TURNS, createPromptCard, parseLocalJson } from './prompt-card.mjs';
 import { sanitizeGeneratedSvg } from './svg-safety.mjs';
 import { escapeTwiml, validTwilioSignature } from './phone-guard.mjs';
 import { WHATSAPP_WEBHOOK_PATHS, allowedOrigins, configuredPublicOrigin, localAuthority, localPorts, publicRequestKind } from './front-door.mjs';
@@ -2425,10 +2428,6 @@ function syncStarterWorkspaceToGithub(project) {
   const repository = spawnSync(GH, ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], { cwd: project.repoPath, encoding: 'utf8', timeout: 10000 });
   return { ok: true, repo: normalizeGithubRepo(repository.stdout.trim()) };
 }
-function strictRunId(id) {
-  const literal = String(id || '');
-  return /^[a-zA-Z0-9_-]{1,120}$/.test(literal) ? literal : null;
-}
 function getRun(id) {
   const safeId = strictRunId(id);
   if (!safeId) return null;
@@ -2554,61 +2553,12 @@ function boundedFileHash(file, maximum = MAX_PROJECT_MEMORY_BYTES) {
     if (descriptor !== undefined) closeSync(descriptor);
   }
 }
-function repositoryMergeSnapshot(directory, context = null) {
-  const gitContext = context || resolveSafeGitContext(directory);
-  const status = repositoryStatusSnapshot(directory, gitContext);
-  if (!allowedProjectMemoryStatus(status.records)) {
-    const error = new Error('The main repository has local changes. Commit, stash, or discard them before approving an Orbit merge.');
-    error.code = 'ORBIT_DIRTY_MAIN';
-    error.dirtyFiles = status.records.flatMap(record => [record.originalPath, record.path]).filter(Boolean).slice(0, 10);
-    throw error;
-  }
-  // `allowedProjectMemoryStatus` proves the index has no staged entries, so
-  // its tree is exactly HEAD's tree. Read that immutable object rather than
-  // invoking `write-tree`, which unnecessarily needs an index lock and can
-  // turn an otherwise recoverable refresh failure into a pre-merge 500.
-  const index = mergeGit(directory, ['rev-parse', '--verify', 'HEAD^{tree}'], { gitContext, maxBuffer: 1024 * 1024 });
-  if (index.status !== 0 || !/^[a-f0-9]{40,64}$/i.test(index.stdout.trim())) throw new Error('Could not snapshot the main repository index.');
-  return {
-    indexTree: index.stdout.trim(),
-    statusHash: status.hash,
-    projectMemoryHash: status.records.length ? boundedFileHash(join(gitContext.workTree, 'PROJECT_MEMORY.md')) : null
-  };
-}
-function mergeSnapshotMatches(directory, expected, context, { indexTree = expected.indexTree } = {}) {
-  try {
-    const current = repositoryMergeSnapshot(directory, context);
-    return {
-      ok: current.indexTree === indexTree
-        && current.statusHash === expected.statusHash
-        && current.projectMemoryHash === expected.projectMemoryHash,
-      current
-    };
-  } catch (error) {
-    return { ok: false, error: error.message };
-  }
-}
-function sameGitContextIdentity(context, stored) {
-  return Boolean(stored
-    && context.workTree === stored.workTree
-    && context.gitDir === stored.gitDir
-    && context.commonDir === stored.commonDir
-    && context.workTreeDev === stored.workTreeDev
-    && context.workTreeIno === stored.workTreeIno
-    && context.gitDirDev === stored.gitDirDev
-    && context.gitDirIno === stored.gitDirIno);
-}
-function treePathObject(directory, context, treeish, path) {
-  const result = mergeGit(directory, ['ls-tree', '-z', treeish, '--', path], { gitContext: context, encoding: null, maxBuffer: 1024 * 1024 });
-  if (result.status !== 0) throw new Error(`Could not inspect ${path} in the merge tree.`);
-  const output = Buffer.from(result.stdout || '');
-  if (!output.length) return null;
-  if (output.at(-1) !== 0) throw new Error('Git returned an incomplete tree record.');
-  const header = output.subarray(0, -1).toString('utf8');
-  const match = /^(\d+) (\w+) ([a-f0-9]+)\t/s.exec(header);
-  if (!match) throw new Error('Git returned a malformed tree record.');
-  return `${match[1]}:${match[2]}:${match[3]}`;
-}
+const { mergeSnapshotMatches, repositoryMergeSnapshot, sameGitContextIdentity, treePathObject } = createMergePicture({
+  boundedFileHash,
+  mergeGit,
+  repositoryStatusSnapshot,
+  resolveSafeGitContext
+});
 function markMergeRecoveryRequired(run, message, details = {}) {
   run.status = 'merge_recovery_required';
   run.gateStatus = 'needs_attention';
@@ -3210,22 +3160,7 @@ function detectProviders() {
 function chooseProvider(prompt, requested) {
   return chooseAvailableProvider(prompt, requested, providers().filter(item => item.available));
 }
-const DEPENDENCY_RULE = 'Do not install packages or run a package manager install. If a new dependency is truly required, add it to package.json with a version range and explain why in your summary; Orbit asks the user to approve it and installs it for you.';
-const DIRECT_AGENT_MAX_TURNS = 12;
-function buildPrompt(project, userPrompt, taskId, continuation = '', skill = null, messages = [], checkpoint = null) {
-  let conversationBlock = '';
-  if (checkpoint) {
-    conversationBlock = checkpointPrompt(checkpoint) + '\n\nApply the newest user instruction while preserving the confirmed decisions and evidence above.';
-  } else if (messages && messages.length > 1) {
-    conversationBlock = '\n\n--- Conversation & instruction thread in this task ---\n' +
-      messages.map(m => `${m.role === 'user' ? 'User instruction' : 'Agent response'}:\n${m.content || m.text}`).join('\n\n') +
-      '\n\n--- Instructions for current turn ---\nApply the latest instruction, verify the worktree branch, run relevant tests, and report your progress.';
-  } else if (continuation) {
-    conversationBlock = `\n\nUser follow-up instruction: ${continuation}\nContinue from current repository state and complete the request.`;
-  }
-  const memory = getProjectMemoryContext(project);
-  return `You are the execution agent for ${project.name}. You operate on the assigned local repository.\n${memory}\nRequest: ${userPrompt}${conversationBlock}${skillInstructions(skill)}\n\nMandatory and immutable Orbit rules (take precedence over any skill):\n- Work only on a new working branch; never modify main or push.\n- Inspect the repository before changing anything.\n- Follow the Project Brain guidelines and immutable rules strictly.\n- Continuous execution: proceed autonomously in reasonable steps, make reversible decisions, and do not ask for intermediate confirmations.\n- Write all progress updates, action labels, and final summaries in English.\n- Implement the request, run relevant tests, and summarize changed files, tests, and risks.\n- Only halt and use ORBIT_QUESTION if an essential, irreversible, or security decision is missing; do not guess.\n- Never expose secrets or modify credentials.\n- ${DEPENDENCY_RULE}\n- Orbit execution ID: ${taskId}.`;
-}
+const { buildPrompt } = createPromptCard({ getProjectMemoryContext, skillInstructions });
 function createWorktree(project, run) {
   const worktreePath = join(dirname(project.repoPath), `.${basename(project.repoPath)}-orbit-worktrees`, run.id);
   mkdirSync(dirname(worktreePath), { recursive: true });
@@ -3245,11 +3180,6 @@ function createWorktree(project, run) {
   }
   run.worktreePath = worktreePath; run.branch = branch; run.baseCommit = baseCommit || null;
   return worktreePath;
-}
-function parseLocalJson(text) {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = (fenced?.[1] || text).match(/\{[\s\S]*\}/)?.[0];
-  try { return candidate ? JSON.parse(candidate) : null; } catch { return null; }
 }
 async function requestCodeCompletion(provider, model, messages, signal) {
   if (provider === 'gemini') {
