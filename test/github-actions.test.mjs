@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionsLight, actionsReport, actionsStory, publicChecks, safeActionsRef, workflowNames } from '../github-actions.mjs';
+import { actionsLight, actionsReport, actionsStory, fixCheckPrompt, publicChecks, safeActionsRef, workflowNames } from '../github-actions.mjs';
 
 describe('GitHub Actions light', () => {
   it('keeps only real workflow names and a safe git ref', () => {
@@ -31,6 +31,8 @@ describe('GitHub Actions light', () => {
     });
     expect(report.light).toBe('red');
     expect(report.story.es).toBe('La luz de GitHub está roja. “tests” no pasó.');
+    expect(report.fixPrompt).toContain('tests');
+    expect(fixCheckPrompt({ name: 'tests' }, 'main')).toContain('on main');
     const offline = await actionsReport({
       project: { githubRepo: 'acme/app' },
       githubRequest: async () => { throw new Error('nope'); }

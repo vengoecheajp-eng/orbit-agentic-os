@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { workState, sortWork, recentProjects, filterWork, workTitle, runTime, plainProgress } from '../src/work-state.mjs';
+import { workState, sortWork, recentProjects, filterWork, workTitle, runTime, plainProgress, nextMove } from '../src/work-state.mjs';
 
 describe('work-first presentation', () => {
   it('separates waiting, running, unverified review and verified review', () => {
@@ -37,5 +37,8 @@ describe('work-first presentation', () => {
     expect(plainProgress({ status: 'merged' })).toEqual({ index: 4, tone: 'merged' });
     expect(plainProgress({ status: 'cancelled' }).tone).toBe('stopped');
     expect(plainProgress({ status: 'failed', interrupted: true }).tone).toBe('resume');
+    expect(nextMove({ status: 'awaiting_input' }).es).toBe('Respóndele al ayudante');
+    expect(nextMove({ status: 'awaiting_review', gateStatus: 'verified_ready' }).does).toBe('decide');
+    expect(nextMove({ status: 'running' })).toBeNull();
   });
 });

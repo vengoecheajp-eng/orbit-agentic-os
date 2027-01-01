@@ -75,6 +75,12 @@ export function actionsStory(checks, light) {
   return pair ? { en: pair[0], es: pair[1] } : null;
 }
 
+export function fixCheckPrompt(check, ref = '') {
+  const name = String(check?.name || 'the failed check').replace(/[\r\n]/g, ' ').slice(0, 80);
+  const where = ref ? ` on ${String(ref).slice(0, 80)}` : '';
+  return `GitHub check "${name}" failed${where}. Inspect the project, fix only the cause of that check, and run the relevant tests. Do not change unrelated files. Leave the real project untouched until the checks pass.`;
+}
+
 export async function actionsReport({ project, requestedRef, githubRequest }) {
   const workflows = localWorkflowNames(project?.repoPath);
   if (!project?.githubRepo) return { linked: false, workflows, light: 'none', checks: [], story: null };
@@ -89,7 +95,12 @@ export async function actionsReport({ project, requestedRef, githubRequest }) {
     const payload = await githubRequest(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(ref)}/check-runs?per_page=20`);
     const checks = publicChecks(payload);
     const light = actionsLight(checks);
-    return { linked: true, repo: project.githubRepo, ref, workflows, light, checks, story: actionsStory(checks, light) };
+    const failed = checks.find(check => FAILED.has(String(check.conclusion || '').toLowerCase()));
+    return {
+      linked: true, repo: project.githubRepo, ref, workflows, light, checks,
+      story: actionsStory(checks, light),
+      fixPrompt: light === 'red' && failed ? fixCheckPrompt(failed, ref) : null
+    };
   } catch {
     return { linked: true, repo: project.githubRepo, workflows, light: 'offline', checks: [], story: actionsStory([], 'offline') };
   }

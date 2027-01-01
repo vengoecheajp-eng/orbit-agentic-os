@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import './styles.css';
 import { modelAdvice } from '../model-policy.mjs';
-import { workState, needsDecision, isWorking, workTitle, runTime, sortWork, recentProjects, filterWork, plainProgress } from './work-state.mjs';
+import { workState, needsDecision, isWorking, workTitle, runTime, sortWork, recentProjects, filterWork, plainProgress, nextMove } from './work-state.mjs';
 import { costStory, plainRoute } from '../run-ledger.mjs';
 import { dictionaries, uiCopy, conciergeCopy } from './copy.jsx';
 
@@ -451,8 +451,9 @@ function beginnerNote(run) {
   return localeText(...(notes[plainProgress(run).tone] || notes.watch));
 }
 
-function BeginnerPath({ run }) {
+function BeginnerPath({ run, onMove }) {
   const progress = plainProgress(run);
+  const move = nextMove(run);
   const stops = [
     ['You asked', 'Pediste'],
     ['Helper works', 'El ayudante trabaja'],
@@ -462,6 +463,7 @@ function BeginnerPath({ run }) {
   return <div className="beginner-path" aria-label={localeText('Where this work is', 'En qué va este trabajo')}>
     <p>{beginnerNote(run)}</p>
     <ol>{stops.map(([english, spanish], index) => <li key={english} className={progress.index > index ? 'done' : progress.index === index ? 'now' : ''}>{index + 1}. {localeText(english, spanish)}</li>)}</ol>
+    {move && <button className="new-button beginner-next" type="button" onClick={() => onMove?.(move.does)}>{localeText(move.en, move.es)}</button>}
   </div>;
 }
 
@@ -483,8 +485,10 @@ function helperStory(run) {
   return `${localeText(...(routes[route] || routes.chosen))}${money}`;
 }
 
-function GithubLight({ projectId, head = '' }) {
+function GithubLight({ projectId, head = '', onStarted }) {
   const [report, setReport] = useState(null);
+  const [asking, setAsking] = useState(false);
+  const [askNote, setAskNote] = useState('');
   useEffect(() => {
     if (!projectId) return undefined;
     const controller = new AbortController();
@@ -508,10 +512,25 @@ function GithubLight({ projectId, head = '' }) {
     : report.linked
     ? localeText(...(lights[report.light] || lights.offline))
     : localeText('This project is not connected to GitHub yet. Tests here still count.', 'Este proyecto todavía no está conectado a GitHub. Las pruebas de aquí siguen contando.');
+  const ask = async () => {
+    if (!report.fixPrompt || asking) return;
+    setAsking(true);
+    setAskNote('');
+    try {
+      const response = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId, provider: 'auto', prompt: report.fixPrompt, taskTitle: 'Fix the GitHub check' }) });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || localeText('Could not start the helper.', 'No se pudo empezar el ayudante.'));
+      setAskNote(localeText('The helper is starting on a copy. Your project is not changed yet.', 'El ayudante empieza en una copia. Tu proyecto todavía no cambia.'));
+      onStarted?.(body);
+    } catch (error) { setAskNote(error.message); }
+    finally { setAsking(false); }
+  };
   return <section className="github-light" aria-label={localeText('GitHub light', 'Luz de GitHub')}>
     <p className="eyebrow">GITHUB</p>
     <p><span className={`github-dot ${report.linked ? report.light : 'none'}`}/>{sentence}</p>
     {!!report.workflows?.length && <small>{report.workflows.join(' · ')}</small>}
+    {report.fixPrompt && <button className="new-button" type="button" disabled={asking} onClick={ask}>{asking ? localeText('Asking…', 'Pidiendo…') : localeText('Ask the helper to fix it', 'Pídele al ayudante que lo arregle')}</button>}
+    {askNote && <small role="status">{askNote}</small>}
   </section>;
 }
 
@@ -1991,6 +2010,7 @@ function ProjectEvaluationLab({ project, providers = [], onRefresh }) {
   const [mode, setMode] = useState('plan');
   const [evaluations, setEvaluations] = useState([]);
   const [board, setBoard] = useState([]);
+  const [boardStory, setBoardStory] = useState(null);
   const [notice, setNotice] = useState('');
   const [running, setRunning] = useState(false);
   const load = async () => {
@@ -2000,6 +2020,7 @@ function ProjectEvaluationLab({ project, providers = [], onRefresh }) {
       if (!response.ok) throw new Error(body.error || 'Could not load evaluations.');
       setEvaluations(body.evaluations || []);
       setBoard(body.board || []);
+      setBoardStory(body.boardVerdict || null);
     } catch (reason) { setNotice(reason.message); }
   };
   useEffect(() => { setSelected(readyProviders.slice(0, 2).map(provider => provider.id)); load(); }, [project.id, providers.map(provider => `${provider.id}:${provider.available}`).join('|')]);
@@ -2016,7 +2037,7 @@ function ProjectEvaluationLab({ project, providers = [], onRefresh }) {
       setPrompt(''); await load(); await onRefresh?.();
     } catch (reason) { setNotice(reason.message); } finally { setRunning(false); }
   };
-  return <section className="project-intelligence-panel"><div className="project-section-heading"><div><p className="eyebrow">{localeText('EVALUATION LAB', 'LABORATORIO DE EVALUACIÓN')}</p><h3>{localeText('Compare evidence from two or three models—not writing style alone.', 'Compara evidencia de dos o tres modelos, no solo estilo de redacción.')}</h3></div><button className="text-button" type="button" onClick={load}><RefreshCw size={13}/>{localeText('Refresh', 'Actualizar')}</button></div><form className="evaluation-form" onSubmit={runEvaluation}><label>{localeText('Bounded task', 'Tarea delimitada')}<textarea value={prompt} onChange={event => setPrompt(event.target.value)} rows={3} placeholder={localeText('Example: identify and fix the failing login test.', 'Ejemplo: identifica y corrige la prueba fallida de login.')}/></label><div className="evaluation-options"><div>{readyProviders.map(provider => <label key={provider.id}><input type="checkbox" checked={selected.includes(provider.id)} onChange={() => toggleProvider(provider.id)}/>{provider.label}</label>)}</div><select value={mode} onChange={event => setMode(event.target.value)}><option value="plan">{localeText('Plan only', 'Solo plan')}</option><option value="code">{localeText('Isolated code worktrees', 'Worktrees de código aislados')}</option></select></div><button className="new-button" disabled={running || selected.length < 2 || !prompt.trim()} type="submit"><Cpu size={14}/>{running ? localeText('Starting comparison…', 'Iniciando comparación…') : localeText('Run model evaluation', 'Ejecutar evaluación de modelos')}</button></form>{notice && <p className="run-notice" role="status">{notice}</p>}<div className="evaluation-history">{board.length > 0 && <article><div><strong>{localeText('Scoreboard', 'Marcador')}</strong><small>{localeText('Who passed the checks, counted across saved races. Plans that were not tested stay off the score.', 'Quién pasó las pruebas, contado en las carreras guardadas. Los planes que no se probaron no entran en la nota.')}</small></div><div>{board.map(row => <span key={`${row.provider}:${row.model}`} className="evaluation-run">{providerName(row.provider)}{row.model ? ` · ${row.model}` : ''} · {row.passRate === null ? localeText('no checks yet', 'sin pruebas aún') : `${row.passed}/${row.judged}`}</span>)}</div></article>}{evaluations.map(evaluation => <article key={evaluation.groupId}><div><strong>{evaluation.label}</strong><small>{new Date(evaluation.createdAt).toLocaleString()} · {evaluation.summary.verified} {localeText('verified', 'verificados')} · {evaluation.summary.attention} {localeText('need attention', 'requieren atención')}</small></div><div>{evaluation.runs.map(run => <span key={run.id} className={`evaluation-run ${run.gateStatus || run.status}`}>{providerName(run.provider)} · {run.gateStatus || run.status}</span>)}</div></article>)}{!evaluations.length && <p className="empty-copy">{localeText('No model evaluations yet.', 'Aún no hay evaluaciones de modelos.')}</p>}</div></section>;
+  return <section className="project-intelligence-panel"><div className="project-section-heading"><div><p className="eyebrow">{localeText('EVALUATION LAB', 'LABORATORIO DE EVALUACIÓN')}</p><h3>{localeText('Compare evidence from two or three models—not writing style alone.', 'Compara evidencia de dos o tres modelos, no solo estilo de redacción.')}</h3></div><button className="text-button" type="button" onClick={load}><RefreshCw size={13}/>{localeText('Refresh', 'Actualizar')}</button></div><form className="evaluation-form" onSubmit={runEvaluation}><label>{localeText('Bounded task', 'Tarea delimitada')}<textarea value={prompt} onChange={event => setPrompt(event.target.value)} rows={3} placeholder={localeText('Example: identify and fix the failing login test.', 'Ejemplo: identifica y corrige la prueba fallida de login.')}/></label><div className="evaluation-options"><div>{readyProviders.map(provider => <label key={provider.id}><input type="checkbox" checked={selected.includes(provider.id)} onChange={() => toggleProvider(provider.id)}/>{provider.label}</label>)}</div><select value={mode} onChange={event => setMode(event.target.value)}><option value="plan">{localeText('Plan only', 'Solo plan')}</option><option value="code">{localeText('Isolated code worktrees', 'Worktrees de código aislados')}</option></select></div><button className="new-button" disabled={running || selected.length < 2 || !prompt.trim()} type="submit"><Cpu size={14}/>{running ? localeText('Starting comparison…', 'Iniciando comparación…') : localeText('Run model evaluation', 'Ejecutar evaluación de modelos')}</button></form>{notice && <p className="run-notice" role="status">{notice}</p>}<div className="evaluation-history">{boardStory && <p className="evaluation-verdict">{localeText(boardStory.en, boardStory.es)}</p>}{board.length > 0 && <article><div><strong>{localeText('Scoreboard', 'Marcador')}</strong><small>{localeText('Who passed the checks, counted across saved races. Plans that were not tested stay off the score.', 'Quién pasó las pruebas, contado en las carreras guardadas. Los planes que no se probaron no entran en la nota.')}</small></div><div>{board.map(row => <span key={`${row.provider}:${row.model}`} className="evaluation-run">{providerName(row.provider)}{row.model ? ` · ${row.model}` : ''} · {row.passRate === null ? localeText('no checks yet', 'sin pruebas aún') : `${row.passed}/${row.judged}`}</span>)}</div></article>}{evaluations.map(evaluation => <article key={evaluation.groupId}><div><strong>{evaluation.label}</strong><small>{new Date(evaluation.createdAt).toLocaleString()} · {evaluation.summary.verified} {localeText('verified', 'verificados')} · {evaluation.summary.attention} {localeText('need attention', 'requieren atención')}</small>{evaluation.verdict && <p className="evaluation-verdict">{localeText(evaluation.verdict.en, evaluation.verdict.es)}</p>}</div><div>{evaluation.runs.map(run => <span key={run.id} className={`evaluation-run ${run.gateStatus || run.status}`}>{providerName(run.provider)} · {run.gateStatus || run.status}</span>)}</div></article>)}{!evaluations.length && <p className="empty-copy">{localeText('No model evaluations yet.', 'Aún no hay evaluaciones de modelos.')}</p>}</div></section>;
 }
 
 function ProjectModal({ project, runs, providers, copy, onPreview, onLogo, onBrain, onAdvisor, onSecurity, onClose, onToggle, onRunTask, onInspectRun, onRefresh }) {
@@ -2112,7 +2133,7 @@ function ProjectModal({ project, runs, providers, copy, onPreview, onLogo, onBra
             <article className="project-focus-card"><p className="eyebrow">{copy.nextStepRec}</p><h3>{nextTitle}</h3><p>{brief?.nextStep?.title === nextTitle ? brief.nextStep.explanation : localeText('This is the first unfinished task in the project plan.', 'Esta es la primera tarea pendiente del plan del proyecto.')}</p><button className="new-button" type="button" onClick={() => startTask(nextTitle, brief?.nextStep?.title === nextTitle ? brief.nextStep.prompt : `Work on this project task: ${nextTitle}. Inspect the existing implementation, make the required changes, and verify the result.`)}><Sparkles size={14}/>{copy.startStepBtn}</button></article>
             <article className="project-context-card"><p className="eyebrow">{copy.whereAreWe}</p><div><CheckCircle2 size={15}/><span><strong>{(project.tasks || []).filter(projectTaskDone).length}</strong>{localeText(' tasks complete', ' tareas completadas')}</span></div><div><Clock size={15}/><span><strong>{(project.tasks || []).filter(task => !projectTaskDone(task)).length}</strong>{localeText(' tasks pending', ' tareas pendientes')}</span></div><button className="brain-launch" type="button" onClick={() => onBrain(project)}><Brain size={15}/>{copy.brain}</button></article>
           </section>
-          <GithubLight projectId={project.id}/>
+          <GithubLight projectId={project.id} onStarted={run => { onRefresh?.(); onInspectRun?.(run); }}/>
           <div className="project-primary-actions"><button className="new-button" type="button" onClick={() => setCustomTaskOpen(open => !open)}><Sparkles size={14}/>{localeText('Start a different agent task', 'Iniciar otra tarea con agente')}</button>{liveProjectRuns.length > 0 && <span className="project-live-count"><span className="pulse-dot"/>{liveProjectRuns.length} {localeText('agent(s) working', 'agente(s) trabajando')}</span>}</div>
           {customTaskOpen && <form className="project-custom-task" onSubmit={event => { event.preventDefault(); const prompt = customPrompt.trim(); if (prompt) startTask(prompt.slice(0, 52), prompt); }}><label>{localeText('What would you like the agent to do?', '¿Qué quieres que haga el agente?')}<textarea autoFocus value={customPrompt} onChange={event => setCustomPrompt(event.target.value)} placeholder={localeText('Describe a new outcome for this project…', 'Describe un nuevo resultado para este proyecto…')} rows={3}/></label><button className="new-button" disabled={!customPrompt.trim()} type="submit"><Send size={14}/>{localeText('Configure in Agent Console', 'Configurar en Consola de Agentes')}</button></form>}
           {liveProjectRuns.length > 0 && <section className="project-live-agents"><p className="eyebrow">{localeText('LIVE AGENTS', 'AGENTES EN VIVO')}</p>{liveProjectRuns.map(run => <button type="button" className="project-live-agent" key={run.id} onClick={() => onInspectRun(run)}><span className={`run-status ${run.status}`}/><span><strong>{providerName(run.provider)}</strong><small>{run.prompt}</small></span><Activity size={15}/></button>)}</section>}
@@ -2406,7 +2427,7 @@ function SecurityCenterModal({ project, copy, onClose, onAdvisor, onRunTask, onR
           </article>)}
         </section>
         <section className="security-framework-map"><div><p className="eyebrow">{localeText('EVIDENCE MAP', 'MAPA DE EVIDENCIA')}</p><h3>{localeText('Reference controls for your delivery record', 'Controles de referencia para tu registro de entrega')}</h3></div><p>{localeText('Use this to organize evidence. It is not a claim of conformance.', 'Úsalo para organizar evidencia. No es una afirmación de conformidad.')}</p><div className="security-framework-list">{(data?.frameworkMappings || []).map(item => <article key={item.id}><span className={`security-status-dot ${item.status}`}/><div><strong>{item.area}</strong><small>{item.nist}</small><small>{item.asvs}</small><small>{item.iso}</small></div></article>)}</div></section>
-        <section className="security-runtime-summary"><p className="eyebrow">{localeText('LOCAL RUNTIME', 'ENTORNO LOCAL')}</p><div><span>{localeText('Orbit binding', 'Enlace de Orbit')}<strong>{data?.runtime?.orbitBoundToLoopback ? '127.0.0.1 only' : localeText('Review required', 'Revisión requerida')}</strong></span><span>{localeText('macOS firewall', 'Firewall macOS')}<strong>{data?.runtime?.firewall?.status || 'unknown'}</strong></span><span>{localeText('FileVault', 'FileVault')}<strong>{data?.runtime?.fileVault?.status || 'unknown'}</strong></span><span>{localeText('Public preview tunnels', 'Túneles públicos de preview')}<strong>{data?.runtime?.activeTunnels?.length || 0}</strong></span></div></section>
+        <section className="security-runtime-summary"><p className="eyebrow">{localeText('LOCAL RUNTIME', 'ENTORNO LOCAL')}</p><div><span>{localeText('Orbit binding', 'Enlace de Orbit')}<strong>{data?.runtime?.orbitBoundToLoopback ? '127.0.0.1 only' : localeText('Review required', 'Revisión requerida')}</strong></span><span>{data?.runtime?.platform === 'darwin' ? localeText('macOS firewall', 'Firewall macOS') : localeText('Computer lock', 'Candado de la computadora')}<strong>{data?.runtime?.firewall?.status === 'not_applicable' ? localeText('Checked on a Mac', 'Se revisa en una Mac') : (data?.runtime?.firewall?.status || 'unknown')}</strong></span><span>{data?.runtime?.platform === 'darwin' ? localeText('FileVault', 'FileVault') : localeText('Disk lock', 'Candado del disco')}<strong>{data?.runtime?.fileVault?.status === 'not_applicable' ? localeText('Checked on a Mac', 'Se revisa en una Mac') : (data?.runtime?.fileVault?.status || 'unknown')}</strong></span><span>{localeText('Public preview tunnels', 'Túneles públicos de preview')}<strong>{data?.runtime?.activeTunnels?.length || 0}</strong></span></div></section>
       </>}
     </section>
   </div>;
@@ -5107,17 +5128,22 @@ function RunMonitor({ run, providers = [], onClose, onOpenRun = null, copy = dic
                 className="monitor-terminal-btn"
                 type="button"
                 onClick={() => openOsTerminal('workspace')}
-                title={localeText('Open this run’s folder in a macOS shell.', 'Abrir la carpeta de esta ejecución en una shell de macOS.')}
+                title={localeText('Open this run’s folder on this computer.', 'Abrir la carpeta de esta ejecución en esta computadora.')}
               >
-                <Terminal size={13}/> {localeText('Open workspace shell', 'Abrir shell del espacio')}
+                <Terminal size={13}/> {localeText('Open folder', 'Abrir carpeta')}
               </button>
               {canOpenInteractiveTerminal && <button className="monitor-terminal-btn" type="button" onClick={() => openOsTerminal('agent')} title={localeText('Open a new interactive agent chat in Terminal with this run’s context.', 'Abrir un nuevo chat interactivo del agente en Terminal con el contexto de esta ejecución.')}>
                 <Bot size={13}/> {localeText('Start Terminal chat', 'Iniciar chat en Terminal')}
               </button>}
             </div>
           </div>
-          <BeginnerPath run={run}/>
-          <GithubLight projectId={run.projectId} head={run.verification?.headCommit || ''}/>
+          <BeginnerPath run={run} onMove={kind => {
+            const target = kind === 'answer' ? 'orbit-answer' : kind === 'decide' ? 'orbit-decide' : kind === 'look' ? 'orbit-look' : '';
+            if (target) document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            if (kind === 'answer') document.querySelector('#orbit-answer textarea')?.focus();
+            if (kind === 'resume') continueRun();
+          }}/>
+          <GithubLight projectId={run.projectId} head={run.verification?.headCommit || ''} onStarted={() => setTerminalNotice(localeText('The helper is starting on a copy. Your project is not changed yet.', 'El ayudante empieza en una copia. Tu proyecto todavía no cambia.'))}/>
           <p className="helper-story">{helperStory(run)}</p>
           {run.interrupted && <button className="new-button" type="button" onClick={continueRun}>{localeText('Continue from the same copy', 'Seguir desde la misma copia')}</button>}
           {run.pipeline && run.pipelineStages && (
@@ -5224,7 +5250,7 @@ function RunMonitor({ run, providers = [], onClose, onOpenRun = null, copy = dic
                 )}
 
                 {run.status === 'failed' && (
-                  <div className="run-failure-summary">
+                  <div className="run-failure-summary" id="orbit-look">
                     <strong>{localeText('Nothing is waiting for approval', 'No hay nada esperando aprobación')}</strong>
                     <p>{explanation}</p>
                     {failureDetail && <details>
@@ -5302,7 +5328,7 @@ function RunMonitor({ run, providers = [], onClose, onOpenRun = null, copy = dic
 
               {/* Ready to Merge Banner */}
               {canMerge && (
-                <div className="merge-approval-banner">
+                <div className="merge-approval-banner" id="orbit-decide">
                   <div>
                     <strong style={{ display: 'block', fontSize: 13, color: '#166534' }}>{reviewRequired ? localeText('Review approved · final re-check on merge', 'Revisión aprobada · comprobación final al fusionar') : copy.verifiedReady}</strong>
                     <span style={{ fontSize: 11.5, color: '#15803d' }}>{reviewRequired ? localeText('Orbit will verify the current worktree fingerprint and evidence coverage again before merging.', 'Orbit volverá a verificar la huella del worktree y la cobertura de evidencia antes de fusionar.') : copy.verifiedReadyDesc}</span>
@@ -5464,7 +5490,7 @@ function RunMonitor({ run, providers = [], onClose, onOpenRun = null, copy = dic
         </div>
 
         {/* Docked Chat Input Bar (Always accessible at bottom of modal) */}
-        <form className="chat-docked-input" onSubmit={sendFollowUp}>
+        <form className="chat-docked-input" id="orbit-answer" onSubmit={sendFollowUp}>
           {showJumpToLatest && <button className="chat-jump-latest text-button" type="button" onClick={() => {
             followsLiveOutputRef.current = true;
             if (scrollAreaRef.current) scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight;
