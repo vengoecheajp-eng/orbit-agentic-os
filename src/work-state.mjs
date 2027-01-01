@@ -15,6 +15,25 @@ export function workState(run) {
 
 export const needsDecision = run => ['reply', 'failed', 'attention', 'review', 'ready'].includes(workState(run));
 export const isWorking = run => ['running', 'repairing'].includes(workState(run));
+
+// Four stops a new person can follow: asked, working, checks, your decision.
+export function plainProgress(run = {}) {
+  const status = run.status;
+  const gate = run.gateStatus;
+  if (status === 'merged') return { index: 4, tone: 'merged' };
+  if (status === 'cancelled' || status === 'discarded') return { index: 1, tone: 'stopped' };
+  if (status === 'awaiting_dependency_approval' || gate === 'dependency_approval') return { index: 1, tone: 'answer' };
+  const state = workState(run);
+  if (state === 'queued') return { index: 0, tone: 'wait' };
+  if (state === 'reply') return { index: 1, tone: 'answer' };
+  if (state === 'running') return { index: 1, tone: 'watch' };
+  if (state === 'repairing') return { index: 2, tone: 'watch' };
+  if (state === 'failed') return { index: 2, tone: 'look' };
+  if (state === 'ready') return { index: 3, tone: 'accept' };
+  if (state === 'review' || state === 'attention') return { index: 3, tone: 'look' };
+  if (state === 'completed') return { index: 4, tone: 'done' };
+  return { index: 1, tone: 'watch' };
+}
 export function runTime(run) {
   return Math.max(0, ...['updatedAt', 'finishedAt', 'createdAt'].map(key => Date.parse(run[key]) || 0));
 }

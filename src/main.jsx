@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import './styles.css';
 import { modelAdvice } from '../model-policy.mjs';
-import { workState, needsDecision, isWorking, workTitle, runTime, sortWork, recentProjects, filterWork } from './work-state.mjs';
+import { workState, needsDecision, isWorking, workTitle, runTime, sortWork, recentProjects, filterWork, plainProgress } from './work-state.mjs';
 import { dictionaries, uiCopy, conciergeCopy } from './copy.jsx';
 
 const LocaleContext = createContext('en');
@@ -435,6 +435,34 @@ function workLabel(run) {
   return localeText(...labels[workState(run)]);
 }
 
+function beginnerNote(run) {
+  const notes = {
+    wait: ['Orbit is waiting its turn. You do not need to do anything yet.', 'Orbit está en la fila. Todavía no tienes que hacer nada.'],
+    watch: ['The helper is working on a copy. Your real project is not changed. You can watch.', 'El ayudante trabaja en una copia. Tu proyecto de verdad no cambia. Puedes mirar.'],
+    answer: ['The helper stopped to ask you something. Read it and answer.', 'El ayudante se detuvo para preguntarte algo. Léelo y respóndele.'],
+    look: ['Something did not pass. Open it and look. Nothing was mixed into your project.', 'Algo no pasó. Ábrelo y míralo. Nada se mezcló con tu proyecto.'],
+    accept: ['The checks passed. If you like it, you can add it to your project. If not, throw it away.', 'Las pruebas pasaron. Si te gusta, lo puedes unir a tu proyecto. Si no, lo puedes tirar.'],
+    done: ['This one is finished.', 'Esto ya terminó.'],
+    merged: ['This change is now part of your project.', 'Este cambio ya es parte de tu proyecto.'],
+    stopped: ['This was stopped. Nothing was mixed into your project.', 'Esto se detuvo. No se mezcló nada con tu proyecto.']
+  };
+  return localeText(...(notes[plainProgress(run).tone] || notes.watch));
+}
+
+function BeginnerPath({ run }) {
+  const progress = plainProgress(run);
+  const stops = [
+    ['You asked', 'Pediste'],
+    ['Helper works', 'El ayudante trabaja'],
+    ['Checks run', 'Pasan las pruebas'],
+    ['You decide', 'Tú decides']
+  ];
+  return <div className="beginner-path" aria-label={localeText('Where this work is', 'En qué va este trabajo')}>
+    <p>{beginnerNote(run)}</p>
+    <ol>{stops.map(([english, spanish], index) => <li key={english} className={progress.index > index ? 'done' : progress.index === index ? 'now' : ''}>{index + 1}. {localeText(english, spanish)}</li>)}</ol>
+  </div>;
+}
+
 function workAction(run) {
   const state = workState(run);
   if (state === 'reply') return localeText('Reply', 'Responder');
@@ -446,7 +474,7 @@ function workAction(run) {
 function WorkRow({ run, onOpen }) {
   return <button type="button" className={`work-row state-${workState(run)}`} onClick={() => onOpen(run)}>
     <span className="work-row-body"><span className="work-row-meta">{run.projectName} · {providerName(run.provider)} · {run.model || localeText('Model not recorded', 'Modelo no registrado')}</span>
-      <strong>{workTitle(run)}</strong><span className="work-row-meta"><span className="work-state">{workLabel(run)}</span> · {runTime(run) ? formatLastUpdated(new Date(runTime(run)).toISOString()) : localeText('Update time unknown', 'Sin fecha de actualización')}</span></span>
+      <strong>{workTitle(run)}</strong><span className="work-row-meta beginner-now">{beginnerNote(run)}</span><span className="work-row-meta"><span className="work-state">{workLabel(run)}</span> · {runTime(run) ? formatLastUpdated(new Date(runTime(run)).toISOString()) : localeText('Update time unknown', 'Sin fecha de actualización')}</span></span>
     <span className="work-row-action">{workAction(run)} <ChevronRight size={14}/></span>
   </button>;
 }
@@ -5023,6 +5051,7 @@ function RunMonitor({ run, providers = [], onClose, onOpenRun = null, copy = dic
               </button>}
             </div>
           </div>
+          <BeginnerPath run={run}/>
           {run.pipeline && run.pipelineStages && (
             <div className="pipeline-monitor-banner">
               <div className="pipeline-monitor-title">
