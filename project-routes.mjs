@@ -13,6 +13,7 @@ import { buildTaskGraph } from './task-graph.mjs';
 import { sourceImpact } from './source-graph.mjs';
 import { centerFromSecuritySnapshot } from './security-lights.mjs';
 import { calculateRealProgress } from './home-cards.mjs';
+import { isInternalTask } from './trigger-cards.mjs';
 import { isGitRepo } from './tool-check.mjs';
 
 export function registerProjectRoutes({ RUNS_DIR, app, createSecuritySnapshot, getProjectLastActivity, localSecurityPosture, readProfile, readProjectMemoryRecord, readProjects, readSecuritySnapshot, scanProjectStack, securityAuditLocks, syncStarterWorkspaceToGithub, updateProjectMemory, writeProjects, writeStarterWorkspace }) {
@@ -78,7 +79,7 @@ app.get('/api/share/:id', (req, res) => {
       invited: false,
       lastUpdatedAt: null
     },
-    tasksSummary: (project.tasks || []).map(task => ({ title: task[0], completed: Boolean(task[2]) }))
+    tasksSummary: (project.tasks || []).filter(task => !isInternalTask(task)).map(task => ({ title: task[0], completed: Boolean(task[2]) }))
   });
 });
 app.post('/api/share/:id/infra', (req, res) => {

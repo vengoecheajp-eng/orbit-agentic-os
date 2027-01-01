@@ -239,6 +239,7 @@ function taskStateDescription(runState) {
   if (runState.action === 'respond') return localeText('Waiting for your response before the agent can continue.', 'Esperando tu respuesta antes de que el agente pueda continuar.');
   if (runState.action === 'review') return localeText('Ready for your review and approval.', 'Lista para tu revisión y aprobación.');
   if (runState.action === 'retry') return localeText('The latest attempt needs review before retrying.', 'El último intento necesita revisión antes de reintentarlo.');
+  if (runState.action === 'progress' && runState.run?.gateStatus === 'verifying') return localeText('Running checks before your review.', 'Pasando verificaciones antes de tu revisión.');
   if (runState.action === 'progress') return localeText('An agent is currently working on this task.', 'Un agente está trabajando actualmente en esta tarea.');
   return localeText('Ready to start when you are.', 'Lista para empezar cuando quieras.');
 }
