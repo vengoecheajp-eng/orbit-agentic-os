@@ -62,6 +62,9 @@ import { validStoredHeadRef } from './head-ref.mjs';
 import { createLooseFiles } from './loose-files.mjs';
 import { createSecurityFile } from './security-file.mjs';
 import { createDeskClaims } from './desk-claims.mjs';
+import { createStatusPhoto } from './status-photo.mjs';
+import { commandExists, commandResult, createToolCheck, isGitRepo } from './tool-check.mjs';
+import { createHelperPick } from './helper-pick.mjs';
 import { DEPLOYMENT_TARGETS, deploymentTargetStatus, safeCloudflareProjectName, safeCustomDeploymentCommand, safeDeploymentDirectory } from './deploy-door.mjs';
 import { sanitizeGeneratedSvg } from './svg-safety.mjs';
 import { escapeTwiml, validTwilioSignature } from './phone-guard.mjs';
@@ -2217,15 +2220,6 @@ function recordLiveSkillCleanup(run, runtime) {
   }
   return cleaned;
 }
-function commandExists(command) {
-  if (existsSync(command)) return true;
-  try {
-    const res = spawnSync('which', [command], { encoding: 'utf8' });
-    return res.status === 0 && Boolean(res.stdout.trim());
-  } catch {
-    return false;
-  }
-}
 function cloudflaredStatus() {
   const installed = commandExists('cloudflared');
   return {
@@ -2233,13 +2227,6 @@ function cloudflaredStatus() {
     canInstall: process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch),
     installMethod: 'Official Cloudflare binary installed locally for the current user only.'
   };
-}
-
-function commandResult(command, args, options = {}) {
-  try {
-    const result = spawnSync(command, args, { encoding: 'utf8', timeout: 5000, ...options });
-    return `${result.stdout || ''}${result.stderr || ''}`.trim();
-  } catch { return ''; }
 }
 
 // This only observes the Mac. Orbit never changes firewall or FileVault state.
@@ -2324,11 +2311,7 @@ function localModels() {
   } catch { return []; }
 }
 function localModelAvailable() { return localModels().length > 0; }
-function ghAvailable() { return spawnSync(GH, ['--version'], { encoding: 'utf8' }).status === 0; }
-function isGitRepo(directory) {
-  return Boolean(directory) && existsSync(directory) && spawnSync('git', ['-C', directory, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' }).status === 0;
-}
-
+const { ghAvailable } = createToolCheck({ githubCli: GH });
 function writeStarterWorkspace(project) {
   const directory = join(PROJECTS_ROOT, projectDirectoryName(project.name));
   if (existsSync(directory)) throw new Error(`A local Orbit workspace already exists at ${directory}. Choose a different project name or connect that folder instead.`);
@@ -2449,43 +2432,13 @@ function runLog(id) {
   const file = join(RUNS_DIR, `${safeId}.log`);
   return existsSync(file) ? readFileSync(file, 'utf8') : '';
 }
-function repositoryStatusSnapshot(directory, context = null) {
-  const gitContext = context || resolveSafeGitContext(directory);
-  const result = mergeGit(directory, ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignore-submodules=none'], {
-    gitContext,
-    encoding: null,
-    maxBuffer: 64 * 1024 * 1024
-  });
-  if (result.status !== 0 || result.error) throw new Error('Could not inspect repository status safely.');
-  const raw = Buffer.from(result.stdout || '');
-  return { raw, hash: sha256(raw), records: parsePorcelainV2Z(raw) };
-}
-function changedFiles(directory) {
-  if (!directory) return [];
-  const snapshot = repositoryStatusSnapshot(directory);
-  return [...new Set(snapshot.records
-    .filter(record => record.kind !== 'ignored')
-    .flatMap(record => [record.originalPath, record.path])
-    .filter(Boolean))].slice(0, 50);
-}
-function boundedFileHash(file, maximum = MAX_PROJECT_MEMORY_BYTES) {
-  if (!existsSync(file)) return null;
-  let descriptor;
-  try {
-    const entry = lstatSync(file);
-    if (!entry.isFile() || entry.isSymbolicLink() || entry.size > maximum) throw new Error('Snapshot file is not a bounded regular file.');
-    descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
-    const before = fstatSync(descriptor);
-    const bytes = readFileSync(descriptor);
-    const after = fstatSync(descriptor);
-    if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || bytes.length !== after.size) {
-      throw new Error('Snapshot file changed while it was read.');
-    }
-    return sha256(bytes);
-  } finally {
-    if (descriptor !== undefined) closeSync(descriptor);
-  }
-}
+const MAX_PROJECT_MEMORY_BYTES = 1024 * 1024;
+const { boundedFileHash, changedFiles, repositoryStatusSnapshot } = createStatusPhoto({
+  mergeGit,
+  resolveSafeGitContext,
+  sha256,
+  maxBytes: MAX_PROJECT_MEMORY_BYTES
+});
 const { mergeSnapshotMatches, repositoryMergeSnapshot, sameGitContextIdentity, treePathObject } = createMergePicture({
   boundedFileHash,
   mergeGit,
@@ -2505,7 +2458,6 @@ function markMergeRecoveryRequired(run, message, details = {}) {
   saveRun(run);
 }
 
-const MAX_PROJECT_MEMORY_BYTES = 1024 * 1024;
 const { getProjectMemoryPath, readProjectMemoryFile, unsafeProjectMemory } = createMemoryPage({ memoryDirectory: MEMORY_DIR, maxBytes: MAX_PROJECT_MEMORY_BYTES, skillFileIdentity, sameSkillFileIdentity });
 function readProjectMemoryRecord(project) {
   const filePath = getProjectMemoryPath(project);
@@ -6306,28 +6258,7 @@ app.get('/api/runs/group/:groupId', (req, res) => {
   res.json({ groupId: req.params.groupId, done: runs.every(run => !['queued', 'running'].includes(run.status)), runs });
 });
 
-function chooseCoderProvider() {
-  const codexReady = codexSession();
-  const claudeReady = claudeSession();
-  const settings = readProviderSettings();
-  if (codexReady && settings.codex !== false) return 'codex';
-  if (claudeReady && settings.claude !== false) return 'claude';
-  if (localModels().length > 0 && settings.local !== false) return 'local';
-  if (process.env.XAI_API_KEY && settings.xai !== false) return 'xai';
-  return 'codex';
-}
-
-function choosePlannerProvider() {
-  const settings = readProviderSettings();
-  if (process.env.GEMINI_API_KEY && settings.gemini !== false) return 'gemini';
-  if (process.env.XAI_API_KEY && settings.xai !== false) return 'xai';
-  if (process.env.DEEPSEEK_API_KEY && settings.deepseek !== false) return 'deepseek';
-  const claudeReady = claudeSession();
-  if (claudeReady && settings.claude !== false) return 'claude';
-  if (localModels().length > 0 && settings.local !== false) return 'local';
-  return 'gemini';
-}
-
+const { chooseCoderProvider, choosePlannerProvider } = createHelperPick({ claudeSession, codexSession, localModels, readProviderSettings });
 async function generateArchitecturePlan(project, prompt, plannerProvider, skill, plannerModel, run, entry) {
   const provider = plannerProvider || choosePlannerProvider();
   const model = plannerModel || providerRunModel(provider);
