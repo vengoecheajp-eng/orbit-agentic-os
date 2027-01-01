@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionsLight, publicChecks, safeActionsRef, workflowNames } from '../github-actions.mjs';
+import { actionsLight, actionsReport, actionsStory, publicChecks, safeActionsRef, workflowNames } from '../github-actions.mjs';
 
 describe('GitHub Actions light', () => {
   it('keeps only real workflow names and a safe git ref', () => {
@@ -19,5 +19,23 @@ describe('GitHub Actions light', () => {
     expect(actionsLight([{ status: 'in_progress', conclusion: '' }])).toBe('yellow');
     expect(actionsLight([{ status: 'completed', conclusion: 'success' }])).toBe('green');
     expect(actionsLight([])).toBe('none');
+    expect(actionsStory(checks, 'red').es).toContain('secret log');
+    expect(actionsStory([{ name: 'build', status: 'in_progress' }], 'yellow').en).toContain('build');
+  });
+
+  it('asks GitHub and says which check did not pass', async () => {
+    const report = await actionsReport({
+      project: { githubRepo: 'acme/app', repoPath: '' },
+      requestedRef: 'main',
+      githubRequest: async () => ({ check_runs: [{ name: 'tests', status: 'completed', conclusion: 'failure', html_url: 'https://github.com/acme/app/runs/2' }] })
+    });
+    expect(report.light).toBe('red');
+    expect(report.story.es).toBe('La luz de GitHub está roja. “tests” no pasó.');
+    const offline = await actionsReport({
+      project: { githubRepo: 'acme/app' },
+      githubRequest: async () => { throw new Error('nope'); }
+    });
+    expect(offline.light).toBe('offline');
+    expect(offline.story.es).toContain('no pudo preguntarle');
   });
 });

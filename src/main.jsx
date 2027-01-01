@@ -503,7 +503,9 @@ function GithubLight({ projectId, head = '' }) {
     none: ['GitHub has no checks for this yet.', 'GitHub todavía no tiene pruebas de esto.'],
     offline: ['Orbit could not ask GitHub. The checks on this computer still count.', 'Orbit no pudo preguntarle a GitHub. Las pruebas de esta computadora siguen contando.']
   };
-  const sentence = report.linked
+  const sentence = report.story
+    ? localeText(report.story.en, report.story.es)
+    : report.linked
     ? localeText(...(lights[report.light] || lights.offline))
     : localeText('This project is not connected to GitHub yet. Tests here still count.', 'Este proyecto todavía no está conectado a GitHub. Las pruebas de aquí siguen contando.');
   return <section className="github-light" aria-label={localeText('GitHub light', 'Luz de GitHub')}>

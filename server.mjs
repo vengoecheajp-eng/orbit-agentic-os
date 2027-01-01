@@ -37,7 +37,11 @@ import { customIndexEcosystems, declaresDependencies, dependencyRequestHash, dep
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
-import { actionsLight, localWorkflowNames, publicChecks, safeActionsRef } from './github-actions.mjs';
+import { actionsReport } from './github-actions.mjs';
+import { generateFallbackConciergeReply } from './concierge-card.mjs';
+import { normalizeProjectTasks, projectTaskDetail, readProjectSourceGraph } from './project-desk.mjs';
+import { buildTaskGraph, normalizeClaimPaths } from './task-graph.mjs';
+import { sourceImpact, sourceImpactNote } from './source-graph.mjs';
 import { createExecutionBox } from './execution-box.mjs';
 import { ORBIT_LINK_NAMES, attachPreviewDependencies, detachPreviewDependencies, findPreviewDirectory, linkSharedDirectories, pathEntryExists, previewCommand } from './preview-room.mjs';
 import { findQuestion, missingDependencyApprovalQuestion, missingDependencyName, parseAgentStream } from './agent-notebook.mjs';
@@ -3833,40 +3837,6 @@ app.post('/api/onboarding/bootstrap-ollama', async (req, res) => {
   res.json({ ok: true, status: 'ready', model: modelToPull, message: `Ollama y ${modelToPull} listos.` });
 });
 
-function generateFallbackConciergeReply(messages, lang = 'es') {
-  const lastMsg = (messages[messages.length - 1]?.content || '').toLowerCase();
-  const isEn = lang === 'en';
-
-  if (/codex|chatgpt|openai/i.test(lastMsg)) {
-    return isEn
-      ? '⚡ **Codex (OpenAI)** is our most powerful agent for direct repository code edits. It requires an active **ChatGPT Plus ($20/mo)** or Team subscription. To link it, simply click "Terminal Sign In" above and authorize in your browser. There is zero per-token cost in Orbit!'
-      : '⚡ **Codex (OpenAI)** es nuestro agente más potente para editar código directamente en repositorios. Requiere una suscripción activa a **ChatGPT Plus ($20/mes)** o Team. Para vincularlo, simplemente haz clic en el botón "Iniciar Sesión en Terminal" que tienes arriba y autoriza en tu navegador. ¡No tiene costo por token!';
-  }
-  if (/claude|anthropic|sonnet/i.test(lastMsg)) {
-    return isEn
-      ? '🟣 **Claude Code** uses Claude Sonnet by default (set `ORBIT_CLAUDE_MODEL` to change it) and is exceptional for refactoring, subtle bug hunting, and architectural auditing. It requires a **Claude Pro ($20/mo)** subscription or credits in console.anthropic.com. Click "Terminal Sign In" to connect it to your machine.'
-      : '🟣 **Claude Code** usa Claude Sonnet por defecto (cambia `ORBIT_CLAUDE_MODEL` para elegir otro) y es excepcional para refactorizar código, encontrar bugs sutiles y auditar arquitectura. Requiere una suscripción a **Claude Pro ($20/mes)** o saldo en console.anthropic.com. Haz clic en "Iniciar Sesión en Terminal" para vincularlo a tu Mac.';
-  }
-  if (/deepseek/i.test(lastMsg)) {
-    return isEn
-      ? '🐳 **DeepSeek Cloud** is ideal for state-of-the-art math, logic, and deep reasoning at the world\'s lowest cost. It does not require a fixed monthly subscription; platform.deepseek.com grants free welcome credits upon signup, and then you pay pennies per usage.'
-      : '🐳 **DeepSeek Cloud** es ideal si buscas el máximo poder de razonamiento matemático y lógica al costo más bajo del mundo. No requiere suscripción mensual fija; al registrarte en platform.deepseek.com te dan saldo de bienvenida gratis y luego pagas centavos por uso.';
-  }
-  if (/gemini|google/i.test(lastMsg)) {
-    return isEn
-      ? '✨ **Gemini Pro (Google AI Studio)** offers an **Official Free Tier** without any monthly cost. It is great for analyzing entire codebases with its 1M+ token context window. Just visit aistudio.google.com/app/apikey and paste your key.'
-      : '✨ **Gemini Pro (Google AI Studio)** tiene un **Tier Gratuito Oficial** muy generoso sin costo mensual. Es fantástico para analizar proyectos enteros con su ventana de contexto de 1 millón de tokens. Solo ve a aistudio.google.com/app/apikey y copia tu clave.';
-  }
-  if (/local|gratis|free|offline|ollama/i.test(lastMsg)) {
-    return isEn
-      ? '🦙 The local option with **Ollama** is 100% free, private, and offline! It runs directly on your machine\'s hardware without sending code to the internet. We recommend downloading **Qwen 2.5 Coder (7B or 14B)** for coding or **DeepSeek-R1 (8B)** for reasoning.'
-      : '🦙 ¡La opción local con **Ollama** es 100% gratuita y privada! Corre directamente en el chip de tu máquina sin enviar datos a internet. Te recomiendo descargar **Qwen 2.5 Coder (7B o 14B)** para programar o **DeepSeek-R1 (8B)** para razonar.';
-  }
-  return isEn
-    ? 'Hello! 👋 I am your Orbit Setup Concierge Agent. I am here to help you select and activate the AI models that best fit your workflow. Ask me about subscriptions (ChatGPT Plus for Codex, Claude Pro for Claude), how to get free keys (Gemini), or how to stay 100% local and free with Ollama.'
-    : '¡Hola! 👋 Soy tu Agente Concierge de Orbit. Estoy aquí para ayudarte a elegir y activar los modelos que mejor se adapten a tu trabajo. Puedes preguntarme sobre suscripciones (ChatGPT Plus para Codex, Claude Pro para Claude), cómo conseguir claves gratuitas (Gemini) o cómo quedarte 100% local y gratis con Ollama.';
-}
-
 app.post('/api/onboarding/chat', async (req, res) => {
   let userMessages = req.body.messages || [];
   if (!userMessages.length && req.body.message) {
@@ -4457,25 +4427,6 @@ app.get('/api/projects/:id/summary-brief', (req, res) => {
     }
   });
 });
-function projectTaskDetail(project, task) {
-  const title = String(Array.isArray(task) ? task[0] : task?.title || '').trim();
-  const due = Array.isArray(task) ? task[1] : task?.due;
-  const completed = Boolean(Array.isArray(task) ? task[2] : task?.completed);
-  const customDescription = Array.isArray(task) ? task[3] : task?.description;
-  const customPurpose = Array.isArray(task) ? task[4] : task?.purpose;
-  const verb = title.match(/^(build|implement|integrate|configure|verify|run|test|optimize|calibrate|sync|deploy|unify)\b/i)?.[1]?.toLowerCase();
-  const verbDetails = {
-    build: 'Create and connect the capability described in this task.', implement: 'Turn the requested capability into working product behavior.', integrate: 'Connect the systems so their information and workflows work together.', configure: 'Set up the required settings, rules, and integrations safely.', verify: 'Measure and confirm that the behavior and data are correct.', run: 'Exercise the complete workflow and document any failures.', test: 'Validate the workflow against realistic success and failure scenarios.', optimize: 'Improve performance without changing the intended product behavior.', calibrate: 'Tune the settings so output is consistent and reliable.', sync: 'Keep the connected data and notifications current and reliable.', deploy: 'Make the completed capability available in its intended environment.', unify: 'Make currently separate interactions behave as one coherent workflow.'
-  };
-  return {
-    title,
-    due: due || 'Unscheduled',
-    completed,
-    description: customDescription || `${verbDetails[verb] || 'Complete the work described in this task.'} Specifically: ${title}.`,
-    purpose: customPurpose || `This advances ${project.name} toward its current goal: ${project.next || project.summary || 'the next planned milestone'}.`,
-    suggestedPrompt: `Work on this specific project task: ${title}. First inspect the relevant code and project context. Implement only what is needed, verify the result with relevant tests, and report the changed files and any remaining risks.`
-  };
-}
 app.get('/api/projects/:id/tasks/:index/explain', (req, res) => {
   const project = readProjects().find(item => item.id === req.params.id);
   const index = Number(req.params.index);
@@ -4488,18 +4439,6 @@ app.get('/api/projects/:id/task-graph', (req, res) => {
   if (!project) return res.status(404).json({ error: 'Project not found.' });
   res.json(buildTaskGraph(project.tasks || []));
 });
-function readProjectSourceGraph(repoPath) {
-  const listed = spawnSync('git', ['-C', repoPath, 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { encoding: 'utf8', maxBuffer: 2_000_000 });
-  if (listed.status !== 0) throw new Error('Orbit could not list repository files.');
-  const paths = listed.stdout.split('\0').filter(isSourcePath);
-  const files = [];
-  for (const path of paths.slice(0, 180)) {
-    try { files.push({ path, content: readRepositoryFile(repoPath, join(repoPath, path), 80_000).content }); }
-    catch { /* unreadable or linked files stay off the map */ }
-  }
-  const graph = buildSourceGraph(files);
-  return { ...graph, truncated: paths.length > 180 };
-}
 app.get('/api/projects/:id/source-graph', (req, res) => {
   const project = readProjects().find(item => item.id === req.params.id);
   if (!project) return res.status(404).json({ error: 'Project not found.' });
@@ -4513,21 +4452,6 @@ app.get('/api/projects/:id/source-graph', (req, res) => {
   }
 });
 // Tasks from the browser: [title, due, done, description?, purpose?], sizes capped.
-function normalizeProjectTasks(value) {
-  const tasks = (Array.isArray(value) ? value : []).slice(0, 50).flatMap(task => {
-    const item = Array.isArray(task) ? task : [task?.title, task?.due, task?.completed, task?.description, task?.purpose, task?.dependsOn];
-    const title = String(item[0] ?? '').trim().slice(0, 300);
-    if (!title) return [];
-    const normalized = [title, String(item[1] ?? 'Next step').trim().slice(0, 100), item[2] === true];
-    const description = String(item[3] ?? '').trim().slice(0, 4000);
-    const purpose = String(item[4] ?? '').trim().slice(0, 2000);
-    const dependsOn = [...new Set((Array.isArray(item[5]) ? item[5] : []).map(entry => String(entry || '').trim()).filter(Boolean))].slice(0, 12);
-    if (description || purpose || dependsOn.length) normalized.push(description, purpose);
-    if (dependsOn.length) normalized.push(dependsOn);
-    return [normalized];
-  });
-  return tasks.length ? tasks : [['Write the project brief', 'Next step', false]];
-}
 app.post('/api/projects', (req, res) => {
   const name = String(req.body.name || '').trim();
   if (!name) return res.status(400).json({ error: 'Project name is required.' });
@@ -4863,22 +4787,7 @@ app.put('/api/projects/:id', (req, res) => {
 app.get('/api/projects/:id/actions', async (req, res) => {
   const project = readProjects().find(item => item.id === req.params.id);
   if (!project) return res.status(404).json({ error: 'Project not found.' });
-  const workflows = localWorkflowNames(project.repoPath);
-  if (!project.githubRepo) return res.json({ linked: false, workflows, light: 'none', checks: [] });
-  const [owner, repo] = project.githubRepo.split('/');
-  const requested = safeActionsRef(req.query.ref);
-  try {
-    let ref = requested;
-    if (!ref) {
-      const repository = await githubRequest(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
-      ref = safeActionsRef(repository.default_branch) || 'main';
-    }
-    const payload = await githubRequest(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(ref)}/check-runs?per_page=20`);
-    const checks = publicChecks(payload);
-    res.json({ linked: true, repo: project.githubRepo, ref, workflows, light: actionsLight(checks), checks });
-  } catch {
-    res.json({ linked: true, repo: project.githubRepo, workflows, light: 'offline', checks: [] });
-  }
+  res.json(await actionsReport({ project, requestedRef: req.query.ref, githubRequest }));
 });
 app.get('/api/github/:projectId', async (req, res) => {
   const project = readProjects().find(item => item.id === req.params.projectId);
