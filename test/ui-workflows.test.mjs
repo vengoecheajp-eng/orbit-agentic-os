@@ -216,7 +216,7 @@ describe('Orbit keyboard and agent workflow regressions', () => {
       await page.locator('.run-form textarea').fill('Keep this draft');
       await page.locator('.run-form select').nth(1).selectOption('local');
       await page.locator('.run-model-select select').selectOption('hermes3:latest');
-      await page.getByRole('radio', { name: /Code in an isolated worktree/ }).check();
+      await page.getByRole('radio', { name: /Work on a copy/ }).check();
       await page.locator('.run-form textarea').press('End');
       await page.locator('.run-form textarea').press('Enter');
       await page.locator('.sidebar .nav-item').filter({ hasText: /^Overview$/ }).click();
@@ -225,7 +225,7 @@ describe('Orbit keyboard and agent workflow regressions', () => {
       expect(await page.locator('.run-form select').first().inputValue()).toBe(project.id);
       expect(await page.locator('.run-form select').nth(1).inputValue()).toBe('local');
       expect(await page.locator('.run-model-select select').inputValue()).toBe('hermes3:latest');
-      expect(await page.getByRole('radio', { name: /Code in an isolated worktree/ }).isChecked()).toBe(true);
+      expect(await page.getByRole('radio', { name: /Work on a copy/ }).isChecked()).toBe(true);
       expect(writes).toEqual([]);
     });
   }, 30000);
@@ -234,7 +234,7 @@ describe('Orbit keyboard and agent workflow regressions', () => {
     await withWorkspace(async ({ page, writes }) => {
       await page.locator('.sidebar .nav-item').filter({ hasText: /^Agents$/ }).click();
       await page.locator('.run-form select').nth(1).selectOption('local');
-      await page.getByRole('radio', { name: /Code in an isolated worktree/ }).check();
+      await page.getByRole('radio', { name: /Work on a copy/ }).check();
       await page.locator('.run-form textarea').fill('Update the dashboard heading');
       await page.locator('.run-form').getByRole('button', { name: 'Send to agent', exact: true }).click();
       await expect.poll(() => writes.filter(write => write.path === '/api/runs').length).toBe(1);
@@ -250,8 +250,8 @@ describe('Orbit keyboard and agent workflow regressions', () => {
       await page.locator('.sidebar .nav-item').filter({ hasText: /^Agents$/ }).click();
       await page.locator('.execution-options summary').click();
       await page.locator('.mode-toggle-btn').nth(1).click();
-      await page.getByRole('combobox', { name: 'Provider for slot 1' }).selectOption('local');
-      await page.getByRole('combobox', { name: 'Provider for slot 2' }).selectOption('local');
+      await page.getByRole('combobox', { name: 'Helper 1' }).selectOption('local');
+      await page.getByRole('combobox', { name: 'Helper 2' }).selectOption('local');
       const slots = page.locator('.parallel-model-row');
       await slots.nth(0).locator('.run-model-select select').selectOption('hermes3:latest');
       await slots.nth(1).locator('.run-model-select select').selectOption('qwen2.5-coder:14b');
