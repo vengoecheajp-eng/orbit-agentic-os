@@ -3399,7 +3399,7 @@ function ModelHubOnboarding({ providers, refresh, onOpenGenesis, language = 'en'
           const descriptions = {
             groq: t('Fast cloud inference for summaries, triage, and rapid second opinions.', 'Inferencia cloud rápida para resúmenes, clasificación y segundas opiniones.'),
             mistral: t('Planning and review with an independent cloud model family.', 'Planificación y revisión con una familia de modelos cloud independiente.'),
-            xai: t('Research-oriented reasoning and planning through the xAI API.', 'Razonamiento y planificación orientados a investigación a través de la API de xAI.')
+            xai: t('Codes in an isolated worktree, and also plans and reviews, through the xAI API.', 'Programa en un worktree aislado, y también planifica y revisa, a través de la API de xAI.')
           };
           return <div className={`provider-setup-card cloud-provider-card ${provider.available ? 'active-ready' : 'needs-setup'}`} key={provider.id}>
             <div className="provider-card-head"><div className="provider-title-group"><span className="provider-big-icon">{provider.id === 'groq' ? '⚡' : provider.id === 'mistral' ? '🌬️' : '𝕏'}</span><div><h3>{provider.label}</h3><p>{descriptions[provider.id]}</p></div></div><span className={`provider-status-badge ${provider.available ? 'online' : 'pending'}`}>{provider.available ? t('✓ Connected', '✓ Conectado') : t('Optional', 'Opcional')}</span></div>

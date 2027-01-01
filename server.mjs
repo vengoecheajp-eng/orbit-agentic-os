@@ -128,7 +128,7 @@ const CLOUD_PLAN_PROVIDERS = {
     ]
   },
   xai: {
-    label: 'xAI Grok', envKey: 'XAI_API_KEY', settingKey: 'xaiModel', baseUrl: 'https://api.x.ai/v1', defaultModel: 'grok-4', detail: 'Cloud research, reasoning & planning · review',
+    label: 'xAI Grok', envKey: 'XAI_API_KEY', settingKey: 'xaiModel', baseUrl: 'https://api.x.ai/v1', defaultModel: 'grok-4', detail: 'Codes in an isolated worktree · also plans and reviews',
     models: [
       { id: 'grok-4', label: 'Grok 4' },
       { id: 'grok-3', label: 'Grok 3' },
@@ -5272,7 +5272,10 @@ async function requestCodeCompletion(provider, model, messages, signal) {
   });
   const body = await response.json();
   if (!response.ok) throw new Error(`${provider} request failed (HTTP ${response.status}). Check model access, quota and connection; you can retry with the same model.`);
-  return { text: body.choices?.[0]?.message?.content || '', usage: body.usage };
+  const message = body.choices?.[0]?.message || {};
+  const content = typeof message.content === 'string' ? message.content : '';
+  const reasoning = typeof message.reasoning_content === 'string' ? message.reasoning_content : '';
+  return { text: content.trim() ? content : reasoning, usage: body.usage };
 }
 
 async function generateWorkspaceCode(run, project, continuation = '', existingEntry = null) {
@@ -8433,12 +8436,14 @@ function chooseCoderProvider() {
   if (codexReady && settings.codex !== false) return 'codex';
   if (claudeReady && settings.claude !== false) return 'claude';
   if (localModels().length > 0 && settings.local !== false) return 'local';
+  if (process.env.XAI_API_KEY && settings.xai !== false) return 'xai';
   return 'codex';
 }
 
 function choosePlannerProvider() {
   const settings = readProviderSettings();
   if (process.env.GEMINI_API_KEY && settings.gemini !== false) return 'gemini';
+  if (process.env.XAI_API_KEY && settings.xai !== false) return 'xai';
   if (process.env.DEEPSEEK_API_KEY && settings.deepseek !== false) return 'deepseek';
   const claudeReady = claudeSession();
   if (claudeReady && settings.claude !== false) return 'claude';
