@@ -75,6 +75,7 @@ import { registerProjectRoutes } from './project-routes.mjs';
 import { createPlanLaunchers } from './plan-launchers.mjs';
 import { registerRunStartRoutes } from './run-start-routes.mjs';
 import { createTriggerCards } from './trigger-cards.mjs';
+import { createConnectionWatch } from './connection-watch.mjs';
 
 const app = express();
 const ROOT = resolve('.');
@@ -801,6 +802,7 @@ function runLocalCommand(command, args, { cwd = ROOT, timeout = 180000 } = {}) {
 }
 // Non-blocking command runner for long steps (build, test, audit). spawnSync
 // would freeze the whole control plane, including Stop and Merge, while it runs.
+const CONNECTION_GRACE_MS = Number(process.env.ORBIT_CONNECTION_GRACE_MS) || 60_000;
 const GATE_COMMAND_TIMEOUT = Number(process.env.ORBIT_GATE_TIMEOUT_MS || 180000);
 function runCommand(command, args, {
   cwd = ROOT,
@@ -1812,8 +1814,20 @@ function launchCliRun(run, project, provider, continuation = '') {
     recordLiveSkillCleanup(run, skillRuntime); saveOwnedRun(run, entry); releaseExecution(run.id, entry); return;
   }
   run.status = 'running'; run.pid = child.pid; run.startedAt = new Date().toISOString(); saveOwnedRun(run, entry);
+  const signalAgent = signal => {
+    try { process.platform === 'win32' ? child.kill(signal) : process.kill(-child.pid, signal); } catch { /* already exited */ }
+  };
+  const connection = createConnectionWatch({
+    graceMs: CONNECTION_GRACE_MS,
+    onLost: message => {
+      if (entry.settled || !executionIsCurrent(run.id, entry)) return;
+      appendFileSync(logFile, `\n[Orbit] ${message}\n`);
+      signalAgent('SIGTERM');
+      setTimeout(() => { if (!entry.settled) signalAgent('SIGKILL'); }, 2000).unref();
+    }
+  });
   const write = chunk => {
-    if (executionIsCurrent(run.id, entry) && !entry.settled) appendFileSync(logFile, chunk);
+    if (executionIsCurrent(run.id, entry) && !entry.settled) { appendFileSync(logFile, chunk); connection.feed(chunk); }
   };
   child.stdout.on('data', write); child.stderr.on('data', write);
   child.on('error', async error => {
@@ -1833,6 +1847,7 @@ function launchCliRun(run, project, provider, continuation = '') {
     releaseExecution(run.id, entry);
   });
   child.on('close', async code => {
+    connection.stop();
     if (entry.settled) return;
     entry.settled = true;
     const termination = await unregisterOwnedExecutionChild(run.id, entry, child);
@@ -1859,6 +1874,10 @@ function launchCliRun(run, project, provider, continuation = '') {
       total_tokens: promptEstimate + completionEstimate
     };
     current.estimatedCostUsd = 0; // Flat subscription (ChatGPT Plus / Claude Pro)
+    if (connection.lost) {
+      current.status = 'failed'; current.gateStatus = 'needs_attention'; current.error = connection.message;
+      saveOwnedRun(current, entry); releaseExecution(run.id, entry); return;
+    }
     const question = findQuestion(outputText);
     const missingDependency = missingDependencyName(outputText);
     if (code === 0 && question) { current.status = 'awaiting_input'; current.question = question; saveOwnedRun(current, entry); releaseExecution(run.id, entry); }
