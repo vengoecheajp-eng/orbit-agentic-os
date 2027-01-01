@@ -63,14 +63,14 @@ describe('Orbit UI accessibility guardrails', () => {
     expect(source).toContain("localeText('PARALLEL COMPARISON', 'COMPARACIÓN EN PARALELO')");
     expect(source).toContain("t('Turn an idea into a project agents can build', 'Convierte una idea en un proyecto que los agentes puedan construir')");
     expect(source).toContain("t('Select repository folder', 'Selecciona la carpeta del repositorio')");
-    expect(source).toContain("localeText('SECURE SKILL HUB', 'CENTRO DE HABILIDADES SEGURO')");
+    expect(source).toContain("localeText('HELPER TRICKS', 'TRUCOS DEL AYUDANTE')");
     expect(source).toContain("localeText('CONTINUOUS CHAT & CONTROL PLANE', 'CHAT CONTINUO Y CONTROL PLANE')");
   });
 
   it('requires explicit, script-safe consent before preview dependency setup', () => {
     expect(source).toContain("body.reason === 'project_dependency_approval'");
     expect(source).toContain("const expectedEndpoint = `/api/projects/${project.id}/dependencies/prepare`");
-    expect(source).toContain("body: JSON.stringify({ consent: true, hash: dependencySetup.hash, ...(allowScripts ? { allowScripts: true } : {}) })");
+    expect(source).toContain("body: JSON.stringify({ consent: true, hash: dependencySetup.hash, ...(allowScripts ? { allowScripts: true } : {}), ...(allowPackageCode ? { allowPackageCode: true } : {}) })");
     expect(source).toContain("localeText('Approve safely & start preview', 'Aprobar de forma segura e iniciar vista previa')");
     expect(source).toContain("localeText('Allow install scripts & start', 'Permitir scripts e iniciar')");
     expect(source).toMatch(/dependencySetup\.plans\.map\([\s\S]*?<code>\{plan\.command\}<\/code>[\s\S]*?\{plan\.directory\}/);
