@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { dependencyRequestHash, dependencySource, diffManifest, hasDependencyChanges, installInvocation, registryName, safeDependencyRelativePath, summarizeInstallError } from '../dependency-gate.mjs';
+import { customIndexEcosystems, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, dependencySource, diffManifest, expectedInstallLockfiles, hasDependencyChanges, installInvocation, installStepSignature, lockedPublicSourceEnv, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, publicNpmRegistry, registryDisplay, registryName, safeDependencyRelativePath, summarizeInstallError } from '../dependency-gate.mjs';
 
 describe('dependency diff', () => {
   it('reports new packages, version changes, and install scripts', () => {
@@ -94,5 +94,36 @@ describe('dependency safety notes', () => {
     const output = 'npm ERR! 404 Not Found - GET left-pad\n    at Module._load\nA complete log of this run can be found in /tmp/npm.log';
     expect(summarizeInstallError(output)).toBe('404 Not Found - GET left-pad');
     expect(summarizeInstallError('')).toBe('The package manager exited with an error.');
+  });
+});
+
+describe('dependency source rules', () => {
+  it('trusts only the public npm address and hides a password in the label', () => {
+    expect(publicNpmRegistry('https://registry.npmjs.org/left-pad')).toBe('https://registry.npmjs.org');
+    expect(publicNpmRegistry('https://user:secret@registry.npmjs.org')).toBeNull();
+    expect(publicNpmRegistry('http://registry.npmjs.org')).toBeNull();
+    expect(registryDisplay('https://user:secret@example.com/repo?token=1')).toBe('https://example.com/repo');
+    expect(officialSourceUrl('python', 'https://pypi.org/simple/leftpad/')).toBe(true);
+    expect(officialSourceUrl('python', 'https://example.com/simple')).toBe(false);
+  });
+
+  it('rejects a config that carries a token and keeps a public registry', () => {
+    expect(npmConfigIsPublicOnly('registry=https://registry.npmjs.org\n# note')).toBe(true);
+    expect(npmConfigIsPublicOnly('//registry.npmjs.org/:_authToken=secret')).toBe(false);
+    expect(customIndexEcosystems([{ ecosystem: 'python', added: [{ source: 'private' }], changed: [] }])).toEqual(['python']);
+  });
+
+  it('pins the public source and allows only the matching lockfile to change', () => {
+    expect(lockedPublicSourceEnv('npm').npm_config_registry).toBe('https://registry.npmjs.org');
+    expect(lockedPublicSourceEnv('composer', '/tmp/composer-home').COMPOSER_HOME).toBe('/tmp/composer-home');
+    const pinned = lockInstallStepsToReviewedSources('go', [{ command: 'go', args: ['mod', 'download'], env: { GOPROXY: 'https://example.com' } }]);
+    expect(pinned[0].env.GOPROXY).toBe('https://example.com');
+    expect(pinned[0].env.GOSUMDB).toBe('sum.golang.org');
+    expect(installStepSignature(pinned)).toContain('go');
+    const before = [{ path: 'package-lock.json', sha: 'a' }];
+    const after = [{ path: 'package-lock.json', sha: 'b' }];
+    expect(dependencySnapshotsOnlyLockfilesChanged(before, after, new Set(['package-lock.json']))).toBe(true);
+    expect(dependencySnapshotsOnlyLockfilesChanged(before, [{ path: 'package.json', sha: 'c' }], new Set(['package-lock.json']))).toBe(false);
+    expect(expectedInstallLockfiles('go', 'apps/api', '/tmp/project')).toEqual(new Set(['apps/api/go.sum']));
   });
 });

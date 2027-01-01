@@ -32,7 +32,7 @@ import { isDirectReviewProvider, reviewMode } from './review-choice.mjs';
 import { mountNativeSkill, nativeSkillDirective, skillPackagePrompt } from './skill-runtime.mjs';
 import { evaluationSummary, normalizeProjectBrain, reliabilityBoard, scanProjectCompatibility, SKILL_RUNTIME_CONTRACT, WORKFLOW_LIBRARY } from './project-intelligence.mjs';
 import { STARTER_GITIGNORE, blueprintMarkdown, blueprintPrompt, blueprintTasks, normalizeBlueprint, parseModelJson, readmeMarkdown, slugify, templateBlueprint } from './foundry.mjs';
-import { declaresDependencies, dependencyRequestHash, hasDependencyChanges, safeDependencyRelativePath, summarizeInstallError } from './dependency-gate.mjs';
+import { customIndexEcosystems, declaresDependencies, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, expectedInstallLockfiles, hasDependencyChanges, installStepSignature, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, publicNpmRegistry, registryDisplay, safeDependencyRelativePath, summarizeInstallError } from './dependency-gate.mjs';
 import { ECOSYSTEMS, classifyPath, detectProjects, diffParsed, hasEcosystemMarker, makefileChecks, pyprojectDependencies, rawDiff, registryLookup, stepLabel } from './ecosystems.mjs';
 import { deactivateExecution, executionEntryAlive, executionEntryIsCurrent, ownedSpawnOptions, processGroupAlive, terminateExecutionEntry } from './execution-ownership.mjs';
 import { createVerificationFingerprint, verificationMatches } from './verification-fingerprint.mjs';
@@ -2159,23 +2159,6 @@ function npmRegistryFor(name, directories) {
   const scope = name.startsWith('@') ? name.split('/')[0] : null;
   return (scope && values[`${scope}:registry`]) || values.registry || 'https://registry.npmjs.org';
 }
-function publicNpmRegistry(value) {
-  try {
-    const url = new URL(String(value || ''));
-    if (url.protocol !== 'https:' || url.username || url.password || url.hostname !== 'registry.npmjs.org' || (url.port && url.port !== '443')) return null;
-    return 'https://registry.npmjs.org';
-  } catch { return null; }
-}
-function registryDisplay(value) {
-  try {
-    const url = new URL(String(value || ''));
-    url.username = '';
-    url.password = '';
-    url.search = '';
-    url.hash = '';
-    return url.toString().slice(0, 240);
-  } catch { return 'custom registry'; }
-}
 async function fetchRegistryInfo(lookup, signal = null) {
   // Air-gapped installs (and the test suite) can turn lookups off.
   if (process.env.ORBIT_REGISTRY_LOOKUPS === 'off') return { found: null, error: 'Registry lookups are turned off on this computer.' };
@@ -2230,10 +2213,6 @@ async function describeRegistryPackages(items, run, project, execution = null) {
 }
 // Ecosystems whose packages may come from somewhere other than the public
 // registry, so "not found there" is not conclusive.
-function customIndexEcosystems(items) {
-  const found = new Set(items.filter(item => [...item.added, ...item.changed].some(entry => entry.privateRegistry || entry.source === 'private')).map(item => item.ecosystem));
-  return [...found];
-}
 function stepToolAvailable(step, directory) {
   return step.command.includes('/') ? existsSync(join(directory, step.command)) : commandExists(step.command);
 }
@@ -2326,38 +2305,6 @@ function dependencyScopeRecords(rootPath, scopes) {
   return [...records.values()].sort((a, b) => a.snapshot.path.localeCompare(b.snapshot.path));
 }
 
-const OFFICIAL_SOURCE_HOSTS = Object.freeze({
-  npm: new Set(['registry.npmjs.org']),
-  python: new Set(['pypi.org', 'files.pythonhosted.org']),
-  ruby: new Set(['rubygems.org']),
-  composer: new Set(['repo.packagist.org', 'packagist.org']),
-  maven: new Set(['repo1.maven.org', 'repo.maven.apache.org']),
-  gradle: new Set(['repo1.maven.org', 'repo.maven.apache.org', 'dl.google.com']),
-  nuget: new Set(['api.nuget.org']),
-  pub: new Set(['pub.dev']),
-  hex: new Set(['repo.hex.pm', 'hex.pm'])
-});
-function officialSourceUrl(ecosystem, value) {
-  try {
-    const url = new URL(String(value || ''));
-    return url.protocol === 'https:' && !url.username && !url.password && Boolean(OFFICIAL_SOURCE_HOSTS[ecosystem]?.has(url.hostname));
-  } catch { return false; }
-}
-function npmConfigIsPublicOnly(text) {
-  for (const raw of String(text || '').split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || /^[#;]/.test(line)) continue;
-    const match = line.match(/^([^=]+?)\s*=\s*(.*?)\s*$/);
-    if (!match) return false;
-    const key = match[1].trim().toLowerCase();
-    const value = match[2].trim();
-    if (/(?:^|:|_)auth|token|password|username|cert|key/i.test(key)) return false;
-    if (key === 'registry' || key.endsWith(':registry')) {
-      if (!officialSourceUrl('npm', value)) return false;
-    }
-  }
-  return true;
-}
 function dependencySourceReview(rootPath, scopes) {
   const records = dependencyScopeRecords(rootPath, scopes);
   const manual = new Set();
@@ -2386,9 +2333,6 @@ function dependencySourceReview(rootPath, scopes) {
   return { inputs: records.map(record => record.snapshot), customIndexes: [...manual].sort() };
 }
 
-function installStepSignature(steps) {
-  return JSON.stringify((steps || []).map(step => ({ command: step.command, args: step.args || [], env: step.env || {} })));
-}
 function dependencyScriptPolicy(ecosystem, directory, mode = 'update') {
   const definition = ECOSYSTEMS[ecosystem];
   if (!definition?.install) return { scriptsCanBeDisabled: !definition?.scriptWarning, requiresScriptsConsent: Boolean(definition?.scriptWarning) };
@@ -2478,65 +2422,6 @@ function projectDependencySetupPlans(project) {
   return plans;
 }
 
-function lockedPublicSourceEnv(ecosystem) {
-  switch (ecosystem) {
-    case 'npm': return { npm_config_registry: 'https://registry.npmjs.org' };
-    case 'python': return { PIP_CONFIG_FILE: '/dev/null', PIP_INDEX_URL: 'https://pypi.org/simple', PIP_EXTRA_INDEX_URL: '', UV_DEFAULT_INDEX: 'https://pypi.org/simple', UV_INDEX_URL: '' };
-    case 'cargo': return { CARGO_REGISTRIES_CRATES_IO_INDEX: 'https://github.com/rust-lang/crates.io-index' };
-    case 'go': return { GOPROXY: 'https://proxy.golang.org', GOSUMDB: 'sum.golang.org' };
-    case 'composer': return { COMPOSER_AUTH: '{}', COMPOSER_HOME: join(EXECUTION_HOME, 'composer') };
-    case 'pub': return { PUB_HOSTED_URL: 'https://pub.dev' };
-    case 'hex': return { HEX_MIRROR: 'https://repo.hex.pm' };
-    default: return {};
-  }
-}
-function lockInstallStepsToReviewedSources(ecosystem, steps) {
-  const sourceEnv = lockedPublicSourceEnv(ecosystem);
-  return (steps || []).map(step => ({ ...step, env: { ...sourceEnv, ...(step.env || {}) } }));
-}
-
-function expectedInstallLockfiles(ecosystem, directory, absoluteDirectory) {
-  let names = [];
-  if (ecosystem === 'npm') {
-    const manager = ECOSYSTEMS.npm.toolFor(absoluteDirectory);
-    if (manager === 'npm') names = [existsSync(join(absoluteDirectory, 'npm-shrinkwrap.json')) ? 'npm-shrinkwrap.json' : 'package-lock.json'];
-    else if (manager === 'pnpm') names = ['pnpm-lock.yaml'];
-    else if (manager === 'yarn') names = ['yarn.lock'];
-    else if (manager === 'bun') names = [existsSync(join(absoluteDirectory, 'bun.lockb')) ? 'bun.lockb' : 'bun.lock'];
-  } else if (ecosystem === 'python') {
-    const lockfile = { uv: 'uv.lock', poetry: 'poetry.lock', pipenv: 'Pipfile.lock', pdm: 'pdm.lock' }[ECOSYSTEMS.python.toolFor(absoluteDirectory)];
-    if (lockfile) names = [lockfile];
-  } else {
-    names = {
-      cargo: ['Cargo.lock'],
-      go: ['go.sum'],
-      ruby: ['Gemfile.lock'],
-      composer: ['composer.lock'],
-      nuget: ['packages.lock.json'],
-      pub: ['pubspec.lock'],
-      swift: ['Package.resolved'],
-      hex: ['mix.lock']
-    }[ecosystem] || [];
-  }
-  const prefix = directory && directory !== '.' ? `${String(directory).replaceAll('\\', '/').replace(/\/$/, '')}/` : '';
-  return new Set(names.map(name => `${prefix}${name}`));
-}
-
-function dependencySnapshotsOnlyLockfilesChanged(beforeInputs, afterInputs, allowedLockfiles = new Set()) {
-  const before = new Map((beforeInputs || []).map(input => [input.path, input]));
-  const after = new Map((afterInputs || []).map(input => [input.path, input]));
-  for (const path of new Set([...before.keys(), ...after.keys()])) {
-    const prior = before.get(path);
-    const next = after.get(path);
-    if (JSON.stringify(prior) === JSON.stringify(next)) continue;
-    const info = classifyPath(path);
-    // Only the lockfile belonging to this exact installer may be created or
-    // updated. Deletion and mutations to another manager's lockfile are a new
-    // approval request, even though both paths classify as lockfiles.
-    if (!info || info.kind !== 'lockfile' || !allowedLockfiles.has(path) || !next) return false;
-  }
-  return true;
-}
 async function ensureProjectDependencies(project, plans, execution = null, { allowScripts = false, approvedHash = null } = {}) {
   const results = [];
   let setupBaselineInputs = [];
@@ -2562,7 +2447,7 @@ async function ensureProjectDependencies(project, plans, execution = null, { all
       results.push({ ok: false, ecosystem: plan.ecosystem, directory: plan.directory, label: 'dependency setup integrity check', changed: true, currentHash: latest.hash, currentInputs: latest.inputs, output: 'Dependency manifests, lockfiles, configuration, package manager, or commands changed immediately before installation. Review the updated setup.' });
       break;
     }
-    const steps = lockInstallStepsToReviewedSources(plan.ecosystem, ECOSYSTEMS[plan.ecosystem].install(directory, 'frozen', { ignoreScripts: !allowScripts, dependencies: plan.ecosystem === 'python' ? pyprojectDependencies(directory) : [] }));
+    const steps = lockInstallStepsToReviewedSources(plan.ecosystem, ECOSYSTEMS[plan.ecosystem].install(directory, 'frozen', { ignoreScripts: !allowScripts, dependencies: plan.ecosystem === 'python' ? pyprojectDependencies(directory) : [] }), join(EXECUTION_HOME, 'composer'));
     const result = await runInstallSteps(directory, steps, execution, approvedHash ? {
       beforeStep: () => {
         const current = dependencySetupRequest(project, plans);
@@ -2693,7 +2578,7 @@ async function reviewDependencyChanges(run, project, execution = null) {
         if (execution) saveOwnedRun(run, execution.entry); else saveRun(run);
         return 'paused';
       }
-      const steps = lockInstallStepsToReviewedSources(group.ecosystem, ECOSYSTEMS[group.ecosystem].install(directory, 'update', { ignoreScripts: approval.allowScripts !== true, dependencies: group.ecosystem === 'python' ? pyprojectDependencies(directory) : [] }));
+      const steps = lockInstallStepsToReviewedSources(group.ecosystem, ECOSYSTEMS[group.ecosystem].install(directory, 'update', { ignoreScripts: approval.allowScripts !== true, dependencies: group.ecosystem === 'python' ? pyprojectDependencies(directory) : [] }), join(EXECUTION_HOME, 'composer'));
       const allowedLockfiles = expectedInstallLockfiles(group.ecosystem, group.directory, directory);
       const result = await runInstallSteps(directory, steps, execution, {
         beforeStep: () => {

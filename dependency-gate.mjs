@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { ECOSYSTEMS, diffParsed, npmSource, stepLabel } from './ecosystems.mjs';
+import { ECOSYSTEMS, classifyPath, diffParsed, npmSource, stepLabel } from './ecosystems.mjs';
 
 // Rules for Orbit's dependency approval gate: what counts as a change that
 // needs a human decision, and how one exact request is identified. Parsing
@@ -86,4 +86,120 @@ export function summarizeInstallError(output) {
   const useful = lines.filter(line => !/complete log of this run|^A complete log|^\s*at /i.test(line));
   const flagged = useful.filter(line => /error|not found|404|ENOENT|E\d{3}|could not|failed|missing/i.test(line));
   return (flagged.length ? flagged : useful).slice(0, 3).join(' · ').slice(0, 400) || 'The package manager exited with an error.';
+}
+
+export function publicNpmRegistry(value) {
+  try {
+    const url = new URL(String(value || ''));
+    if (url.protocol !== 'https:' || url.username || url.password || url.hostname !== 'registry.npmjs.org' || (url.port && url.port !== '443')) return null;
+    return 'https://registry.npmjs.org';
+  } catch { return null; }
+}
+export function registryDisplay(value) {
+  try {
+    const url = new URL(String(value || ''));
+    url.username = '';
+    url.password = '';
+    url.search = '';
+    url.hash = '';
+    return url.toString().slice(0, 240);
+  } catch { return 'custom registry'; }
+}
+export function customIndexEcosystems(items) {
+  const found = new Set(items.filter(item => [...item.added, ...item.changed].some(entry => entry.privateRegistry || entry.source === 'private')).map(item => item.ecosystem));
+  return [...found];
+}
+export const OFFICIAL_SOURCE_HOSTS = Object.freeze({
+  npm: new Set(['registry.npmjs.org']),
+  python: new Set(['pypi.org', 'files.pythonhosted.org']),
+  ruby: new Set(['rubygems.org']),
+  composer: new Set(['repo.packagist.org', 'packagist.org']),
+  maven: new Set(['repo1.maven.org', 'repo.maven.apache.org']),
+  gradle: new Set(['repo1.maven.org', 'repo.maven.apache.org', 'dl.google.com']),
+  nuget: new Set(['api.nuget.org']),
+  pub: new Set(['pub.dev']),
+  hex: new Set(['repo.hex.pm', 'hex.pm'])
+});
+export function officialSourceUrl(ecosystem, value) {
+  try {
+    const url = new URL(String(value || ''));
+    return url.protocol === 'https:' && !url.username && !url.password && Boolean(OFFICIAL_SOURCE_HOSTS[ecosystem]?.has(url.hostname));
+  } catch { return false; }
+}
+export function npmConfigIsPublicOnly(text) {
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || /^[#;]/.test(line)) continue;
+    const match = line.match(/^([^=]+?)\s*=\s*(.*?)\s*$/);
+    if (!match) return false;
+    const key = match[1].trim().toLowerCase();
+    const value = match[2].trim();
+    if (/(?:^|:|_)auth|token|password|username|cert|key/i.test(key)) return false;
+    if (key === 'registry' || key.endsWith(':registry')) {
+      if (!officialSourceUrl('npm', value)) return false;
+    }
+  }
+  return true;
+}
+export function installStepSignature(steps) {
+  return JSON.stringify((steps || []).map(step => ({ command: step.command, args: step.args || [], env: step.env || {} })));
+}
+export function lockedPublicSourceEnv(ecosystem, composerHome = '') {
+  switch (ecosystem) {
+    case 'npm': return { npm_config_registry: 'https://registry.npmjs.org' };
+    case 'python': return { PIP_CONFIG_FILE: '/dev/null', PIP_INDEX_URL: 'https://pypi.org/simple', PIP_EXTRA_INDEX_URL: '', UV_DEFAULT_INDEX: 'https://pypi.org/simple', UV_INDEX_URL: '' };
+    case 'cargo': return { CARGO_REGISTRIES_CRATES_IO_INDEX: 'https://github.com/rust-lang/crates.io-index' };
+    case 'go': return { GOPROXY: 'https://proxy.golang.org', GOSUMDB: 'sum.golang.org' };
+    case 'composer': return { COMPOSER_AUTH: '{}', COMPOSER_HOME: composerHome };
+    case 'pub': return { PUB_HOSTED_URL: 'https://pub.dev' };
+    case 'hex': return { HEX_MIRROR: 'https://repo.hex.pm' };
+    default: return {};
+  }
+}
+export function lockInstallStepsToReviewedSources(ecosystem, steps, composerHome = '') {
+  const sourceEnv = lockedPublicSourceEnv(ecosystem, composerHome);
+  return (steps || []).map(step => ({ ...step, env: { ...sourceEnv, ...(step.env || {}) } }));
+}
+
+export function expectedInstallLockfiles(ecosystem, directory, absoluteDirectory) {
+  let names = [];
+  if (ecosystem === 'npm') {
+    const manager = ECOSYSTEMS.npm.toolFor(absoluteDirectory);
+    if (manager === 'npm') names = [existsSync(join(absoluteDirectory, 'npm-shrinkwrap.json')) ? 'npm-shrinkwrap.json' : 'package-lock.json'];
+    else if (manager === 'pnpm') names = ['pnpm-lock.yaml'];
+    else if (manager === 'yarn') names = ['yarn.lock'];
+    else if (manager === 'bun') names = [existsSync(join(absoluteDirectory, 'bun.lockb')) ? 'bun.lockb' : 'bun.lock'];
+  } else if (ecosystem === 'python') {
+    const lockfile = { uv: 'uv.lock', poetry: 'poetry.lock', pipenv: 'Pipfile.lock', pdm: 'pdm.lock' }[ECOSYSTEMS.python.toolFor(absoluteDirectory)];
+    if (lockfile) names = [lockfile];
+  } else {
+    names = {
+      cargo: ['Cargo.lock'],
+      go: ['go.sum'],
+      ruby: ['Gemfile.lock'],
+      composer: ['composer.lock'],
+      nuget: ['packages.lock.json'],
+      pub: ['pubspec.lock'],
+      swift: ['Package.resolved'],
+      hex: ['mix.lock']
+    }[ecosystem] || [];
+  }
+  const prefix = directory && directory !== '.' ? `${String(directory).replaceAll('\\', '/').replace(/\/$/, '')}/` : '';
+  return new Set(names.map(name => `${prefix}${name}`));
+}
+
+export function dependencySnapshotsOnlyLockfilesChanged(beforeInputs, afterInputs, allowedLockfiles = new Set()) {
+  const before = new Map((beforeInputs || []).map(input => [input.path, input]));
+  const after = new Map((afterInputs || []).map(input => [input.path, input]));
+  for (const path of new Set([...before.keys(), ...after.keys()])) {
+    const prior = before.get(path);
+    const next = after.get(path);
+    if (JSON.stringify(prior) === JSON.stringify(next)) continue;
+    const info = classifyPath(path);
+    // Only the lockfile belonging to this exact installer may be created or
+    // updated. Deletion and mutations to another manager's lockfile are a new
+    // approval request, even though both paths classify as lockfiles.
+    if (!info || info.kind !== 'lockfile' || !allowedLockfiles.has(path) || !next) return false;
+  }
+  return true;
 }
