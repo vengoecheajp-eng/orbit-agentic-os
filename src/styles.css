@@ -1989,3 +1989,7 @@ button.evaluation-run { font: inherit; cursor: pointer; }
   .chat-enhanced .run-monitor-inner-head h2 { font-size: 22px; }
   .chat-enhanced .monitor-actions-cluster { width: 100%; }
 }
+
+/* The run window header may scroll so the conversation and console keep room. */
+.chat-enhanced .run-monitor-inner-head { flex-shrink: 1; min-height: 0; overflow-y: auto; }
+.chat-enhanced .chat-scroll-area { min-height: 45%; }

@@ -63,6 +63,7 @@ export function beginnerNote(run) {
     done: ['This one is finished.', 'Esto ya terminó.'],
     merged: ['This change is now part of your project.', 'Este cambio ya es parte de tu proyecto.'],
     stopped: ['This was stopped. Nothing was mixed into your project.', 'Esto se detuvo. No se mezcló nada con tu proyecto.'],
+    unchecked: ['Nothing failed. There was no test to run, so Orbit cannot call this verified. Nothing was mixed into your project.', 'Nada falló. No había ninguna prueba que correr, así que Orbit no puede darlo por verificado. Nada se mezcló con tu proyecto.'],
     resume: ['Orbit stopped in the middle. The copy is still here. You can tell it to continue.', 'Orbit se detuvo a la mitad. La copia sigue aquí. Puedes decirle que siga.']
   };
   return localeText(...(notes[plainProgress(run).tone] || notes.watch));

@@ -2261,7 +2261,7 @@ app.get('/api/runs', (req, res) => {
   if (req.query.view === 'activity') {
     // Complete searchable history, without transferring logs/chat/patches on
     // every dashboard poll. Full details are fetched only when a run is opened.
-    const fields = ['id', 'projectId', 'projectName', 'provider', 'model', 'status', 'gateStatus', 'prompt', 'taskTitle', 'taskIndex', 'createdAt', 'updatedAt', 'finishedAt', 'groupId', 'parallel', 'runMode', 'executionMode', 'localMode', 'autoRepairAttempts', 'branch', 'worktreePath', 'changedFiles', 'mergeable'];
+    const fields = ['id', 'projectId', 'projectName', 'provider', 'model', 'status', 'gateStatus', 'prompt', 'taskTitle', 'taskIndex', 'createdAt', 'updatedAt', 'finishedAt', 'groupId', 'parallel', 'runMode', 'executionMode', 'localMode', 'autoRepairAttempts', 'branch', 'worktreePath', 'changedFiles', 'mergeable', 'gateMessage'];
     return res.json(runs.map(run => Object.fromEntries(fields.filter(key => run[key] !== undefined).map(key => [key, run[key]]))));
   }
   res.json(runs.slice(0, 30));

@@ -31,6 +31,8 @@ export function plainProgress(run = {}) {
   if (state === 'repairing') return { index: 2, tone: 'watch' };
   if (state === 'failed') return { index: 2, tone: 'look' };
   if (state === 'ready') return { index: 3, tone: 'accept' };
+  // Nothing to run is not the same as a failed test.
+  if (state === 'attention' && /found no executable/.test(run.gateMessage || '')) return { index: 3, tone: 'unchecked' };
   if (state === 'review' || state === 'attention') return { index: 3, tone: 'look' };
   if (state === 'completed') return { index: 4, tone: 'done' };
   return { index: 1, tone: 'watch' };
@@ -44,7 +46,8 @@ export function nextMove(run = {}) {
     answer: { does: 'answer', en: 'Answer the helper', es: 'Respóndele al ayudante' },
     look: { does: 'look', en: 'Look at what failed', es: 'Mira lo que no pasó' },
     accept: { does: 'decide', en: 'You decide', es: 'Tú decides' },
-    resume: { does: 'resume', en: 'Continue', es: 'Seguir' }
+    resume: { does: 'resume', en: 'Continue', es: 'Seguir' },
+    unchecked: { does: 'look', en: 'Look at the change', es: 'Mira el cambio' }
   };
   return moves[plainProgress(run).tone] || null;
 }
@@ -60,6 +63,10 @@ export function whoDecides(run = {}) {
   if (tone === 'accept') return {
     en: 'The tests said yes. Now you decide. If you like it, add it. If not, throw it away.',
     es: 'Las pruebas dijeron que sí. Ahora tú decides. Si te gusta, lo unes. Si no, lo tiras.'
+  };
+  if (tone === 'unchecked') return {
+    en: 'There were no tests to run, so nothing is verified yet. Add a check and verify again.',
+    es: 'No había pruebas que correr, así que nada está verificado. Agrega una prueba y verifica de nuevo.'
   };
   if (tone === 'look') return {
     en: 'The tests said no. Do not add this yet. Look at what failed.',
