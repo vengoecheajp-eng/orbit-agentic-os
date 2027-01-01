@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { customIndexEcosystems, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, dependencySource, diffManifest, expectedInstallLockfiles, hasDependencyChanges, installInvocation, installStepSignature, lockedPublicSourceEnv, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, projectSetupRule, publicNpmRegistry, registryDisplay, registryName, rememberSetup, rememberedSetup, safeDependencyRelativePath, setupMemoryKey, summarizeInstallError } from '../dependency-gate.mjs';
+import { customIndexEcosystems, dependencyRequestHash, dependencySnapshotsOnlyLockfilesChanged, dependencySource, diffManifest, expectedInstallLockfiles, hasDependencyChanges, installInvocation, installStepSignature, lockedPublicSourceEnv, lockInstallStepsToReviewedSources, npmConfigIsPublicOnly, officialSourceUrl, projectSetupRule, publicNpmRegistry, registryDisplay, registryName, rememberSetup, rememberedSetup, safeDependencyRelativePath, setupLockNames, setupMemoryKey, summarizeInstallError } from '../dependency-gate.mjs';
 
 describe('dependency diff', () => {
   it('reports new packages, version changes, and install scripts', () => {
@@ -140,8 +140,10 @@ describe('project setup door', () => {
     expect(projectSetupRule('ruby').runsCode).toBe(true);
     expect(projectSetupRule('nuget').lockfile).toBe('packages.lock.json');
     expect(projectSetupRule('swift').lockfile).toBe('Package.resolved');
-    expect(projectSetupRule('maven')).toBeNull();
-    expect(projectSetupRule('gradle')).toBeNull();
+    expect(projectSetupRule('maven').lockfile).toBe('pom.xml');
+    expect(projectSetupRule('maven').runsCode).toBe(true);
+    expect(setupLockNames(projectSetupRule('gradle'))).toContain('build.gradle');
+    expect(projectSetupRule('gradle').runsCode).toBe(true);
     const key = setupMemoryKey('cargo', '.', 'lock-v1');
     expect(rememberedSetup({}, key)).toBe(false);
     expect(rememberedSetup(rememberSetup({}, key), key)).toBe(true);
